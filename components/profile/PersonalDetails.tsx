@@ -1,34 +1,16 @@
-
 "use client";
 
-import { useState } from "react";
 import { CheckCircle2, UserRound } from "lucide-react";
 
-export default function PersonalDetails() {
-  const [form, setForm] = useState({
-    name: "THESTART",
-    phone: "90925 79460",
-    email: "thestart.eng@gmail.com",
-    alternatePhone: "94431 82910",
-  });
+import type { Customer, ProfileDraft } from "@/types/customer";
 
-  const [message, setMessage] = useState("");
+type Props = {
+  customer: Customer;
+  draft: ProfileDraft;
+  onChange: (field: keyof ProfileDraft, value: string) => void;
+};
 
-  function update(
-    field: keyof typeof form,
-    value: string
-  ) {
-    setForm((current) => ({ ...current, [field]: value }));
-    setMessage("");
-  }
-
-  function saveDetails(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    // Connect to your profile API to persist changes.
-    setMessage("Details validated. Connect your profile API to save changes.");
-  }
-
+export default function PersonalDetails({ customer, draft, onChange }: Props) {
   const fieldClass =
     "mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-black outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
 
@@ -48,7 +30,7 @@ export default function PersonalDetails() {
         </div>
       </div>
 
-      <form onSubmit={saveDetails} className="mt-4 space-y-3">
+      <div className="mt-4 space-y-3">
         <div>
           <label htmlFor="profile-name" className="text-xs font-bold uppercase tracking-[0.6px] text-slate-600">
             Full Name
@@ -56,8 +38,8 @@ export default function PersonalDetails() {
           <input
             id="profile-name"
             required
-            value={form.name}
-            onChange={(e) => update("name", e.target.value)}
+            value={draft.name}
+            onChange={(event) => onChange("name", event.target.value)}
             className={fieldClass}
           />
         </div>
@@ -74,13 +56,17 @@ export default function PersonalDetails() {
               id="profile-phone"
               type="tel"
               required
-              value={form.phone}
-              onChange={(e) => update("phone", e.target.value)}
-              className="min-w-0 flex-1 px-3 py-2.5 text-sm font-semibold outline-none"
+              inputMode="numeric"
+              maxLength={10}
+              value={draft.phone}
+              onChange={(event) =>
+                onChange("phone", event.target.value.replace(/\D/g, "").slice(0, 10))
+              }
+              className="min-w-0 flex-1 bg-white px-3 py-2.5 text-sm font-semibold text-black outline-none"
             />
           </div>
           <p className="mt-1 text-[11px] leading-4 text-slate-400">
-            WhatsApp and SMS alerts will be sent here.
+            WhatsApp and SMS alerts will be sent to this number.
           </p>
         </div>
 
@@ -97,46 +83,15 @@ export default function PersonalDetails() {
             id="profile-email"
             type="email"
             required
-            value={form.email}
-            onChange={(e) => update("email", e.target.value)}
-            className={fieldClass}
+            readOnly
+            value={customer.email}
+            className={`${fieldClass} bg-slate-50 text-slate-500`}
           />
-        </div>
-
-        <div>
-          <label htmlFor="profile-alt-phone" className="text-xs font-bold uppercase tracking-[0.6px] text-slate-600">
-            Alternate Phone Number{" "}
-            <span className="font-normal normal-case text-slate-400">
-              (optional backup)
-            </span>
-          </label>
-          <div className="mt-1.5 flex overflow-hidden rounded-xl border border-slate-200 focus-within:border-blue-500">
-            <span className="flex items-center border-r border-slate-200 bg-slate-50 px-2 text-xs font-semibold text-slate-600">
-              🇮🇳 +91
-            </span>
-            <input
-              id="profile-alt-phone"
-              type="tel"
-              value={form.alternatePhone}
-              onChange={(e) => update("alternatePhone", e.target.value)}
-              className="min-w-0 flex-1 px-3 py-2.5 text-sm font-semibold outline-none"
-            />
-          </div>
-        </div>
-
-        {message && (
-          <p role="status" className="rounded-lg bg-blue-50 p-2.5 text-xs text-black">
-            {message}
+          <p className="mt-1 text-[11px] leading-4 text-slate-400">
+            Email is managed by your sign-in account.
           </p>
-        )}
-
-        <button
-          type="submit"
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-900 px-4 py-2.5 text-base font-bold text-white transition hover:bg-blue-800"
-        >
-          Save Changes
-        </button>
-      </form>
+        </div>
+      </div>
     </section>
   );
 }

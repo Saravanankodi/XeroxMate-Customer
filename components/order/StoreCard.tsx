@@ -46,7 +46,7 @@ export default function StoreCard({
           : "border-secondary bg-white hover:border-blue-200 hover:shadow-sm"
       } ${shop.open ? "cursor-pointer" : "cursor-not-allowed opacity-75"}`}
     >
-      <div className="p-4">
+      <div className="py-2 px-4 sm:p-4">
         <div className="mb-2 hidden sm:flex flex-wrap items-center gap-2">
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold ${
@@ -95,7 +95,7 @@ export default function StoreCard({
               )}
           </div>
           </div>
-          <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-4 text-slate-500">
+          <p className="mt-1.5 flex items-start gap-1.5 text-xs sm:leading-4 text-slate-500">
             <MapPin
               size={13}
               className="mt-0.5 shrink-0 text-blue-700"
@@ -106,7 +106,7 @@ export default function StoreCard({
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-3 bg-[#F2F3FF] px-4 py-3">
+      <div className="flex items-center justify-between gap-3 bg-[#F2F3FF] px-4 py-1 sm:py-3">
         <div className="flex items-center gap-2">
           {shop.fulfillment.includes("delivery") ? (
             <Truck size={14} className="text-slate-500" />

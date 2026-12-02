@@ -87,7 +87,7 @@ export default function StoreSelectionPage() {
         {/* Heading */}
         <section className="mb-2 sm:mb-4 flex flex-col justify-between gap-3 sm:border-b border-slate-200 sm:bg-white sm:px-4 sm:py-3 md:flex-row md:items-center">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">
+            <h1 className="text-2xl max-sm:text-center font-bold tracking-tight">
               Select Nearby Print Shop
             </h1>
 
@@ -107,8 +107,8 @@ export default function StoreSelectionPage() {
           <section className="min-w-0">
             <StoreSearch value={search} onChange={setSearch} />
 
-            <div className="mb-3 mt-3 flex items-center justify-between gap-3">
-              <p className="text-xs text-slate-500">
+            <div className="mb-3 mt-3 sm:flex items-center justify-between gap-3">
+              <p className="text-xs max-sm:text-right text-slate-500">
                 {filteredShops.length} print{" "}
                 {filteredShops.length === 1 ? "shop" : "shops"} found
               </p>
@@ -184,7 +184,10 @@ export default function StoreSelectionPage() {
       </main>
 
       {/* Mobile Order Summary Button */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 p-3 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-[60]">
+      <div className={`lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 p-3 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-60
+        ${
+          modalOpen ? 'hidden' : ""
+        }`}>
         <button
           type="button"
           onClick={() => setSummaryOpen(true)}
@@ -202,7 +205,7 @@ export default function StoreSelectionPage() {
 
       {/* Mobile Order Summary Popup */}
       {summaryOpen && (
-        <div className="lg:hidden fixed inset-0 z-[70] flex items-end justify-center">
+        <div className="lg:hidden fixed inset-0 z-70 flex items-end justify-center">
           <div
             className="absolute inset-0 bg-black/40"
             onClick={() => setSummaryOpen(false)}

@@ -19,7 +19,7 @@ export default function DocumentInspection({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-4">
         <div className="flex flex-col gap-0.5">
           <h3 className="font-heading text-lg leading-6 font-bold text-[#0F172A]">
-            Spooler File &amp; Preflight Inspection
+            File Details
           </h3>
           <p className="text-sm leading-4 text-[#64748B]">
             {pages === 1 ? "1 document" : `${pages} document pages`} submitted for B/W xerox production

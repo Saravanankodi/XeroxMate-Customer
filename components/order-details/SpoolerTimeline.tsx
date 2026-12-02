@@ -33,7 +33,7 @@ export default function SpoolerTimeline({
           <div className="flex items-center gap-2">
             <Activity size={16} className="shrink-0 text-[#2563EB]" />
             <h3 className="font-heading text-lg leading-5 font-bold tracking-[0.7px] text-[#0F172A] uppercase">
-              Live Order Timeline (6 Stages)
+              Track Your Order
             </h3>
           </div>
           <p className="text-xs leading-4 text-[#64748B]">

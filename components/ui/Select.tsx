@@ -5,16 +5,23 @@ import { ChevronDown } from "lucide-react";
 
 export interface SelectOption {
   label: string;
-  value: string | number;
+  value: string;
   disabled?: boolean;
 }
+
+type SelectChangeEvent = {
+  target: {
+    name?: string;
+    value: string;
+  };
+};
 
 interface SelectProps {
   label?: string;
   name?: string;
   options?: SelectOption[];
-  value?: string | number;
-  onChange?: (e: any) => void;
+  value?: string;
+  onChange?: (event: SelectChangeEvent) => void;
   error?: string;
   placeholder?: string;
   disabled?: boolean;
@@ -53,7 +60,7 @@ export const Select = ({
   const handleSelect = (opt: SelectOption) => {
     if (opt.disabled) return;
     if (onChange) {
-      onChange({ target: { name, value: opt.value } } as any);
+      onChange({ target: { name, value: opt.value } });
     }
     setOpen(false);
   };

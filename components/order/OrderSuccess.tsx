@@ -253,10 +253,10 @@ export default function OrderSuccess({
             className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-blue-950 px-4 text-xs font-bold text-white transition hover:bg-blue-900"
           >
             <Radio size={15} />
-            Track this Order (Live Spooler)
+            Track this Order
           </button>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {/* <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={onDownloadReceipt}
@@ -275,7 +275,7 @@ export default function OrderSuccess({
               <House size={14} />
               Go to Home
             </button>
-          </div>
+          </div> */}
 
           <button
             type="button"

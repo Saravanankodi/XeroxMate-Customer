@@ -30,7 +30,7 @@ export default function OrderStepper({
           >
             <div
               aria-current={active ? "step" : undefined}
-              className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] sm:text-xs font-semibold leading-4 ${
+              className={`flex items-center gap-0.5 sm:gap-1.5 rounded-full px-2 sm:px-3 py-1 text-[10px] sm:text-xs font-semibold leading-4 ${
                 completed
                   ? "border border-[rgba(186,230,253,0.8)] bg-[rgba(167,243,208,0.6)] text-[#059669] shadow-[0_0_0_2px_#E0F2FE]"
                   : active
@@ -38,7 +38,7 @@ export default function OrderStepper({
                     : "text-[#94A3B8]"
               }`}
             >
-              {completed && <Check size={12} strokeWidth={3} />}
+              {completed && <Check className="w-2 h-2 sm:w-3 sm:h-3" strokeWidth={3} />}
               {!completed && `${number}.`}
               {step}
             </div>

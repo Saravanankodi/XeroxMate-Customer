@@ -145,14 +145,14 @@ export default function FulfillmentModal({
             </p>
           </div>
 
-          <button
+          {/* <button
             type="button"
             onClick={onClose}
             aria-label="Close fulfilment dialog"
             className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X size={17} />
-          </button>
+          </button> */}
         </div>
 
         {/* Selected shop */}

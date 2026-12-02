@@ -188,7 +188,7 @@ export default function PaymentPage() {
                   platformFee={PLATFORM_FEE}
                 />
 
-                <div className="flex gap-3">
+                <div className="flex max-sm:justify-between gap-3">
                   <button
                     type="button"
                     onClick={() => router.push("/order/store")}
@@ -202,9 +202,9 @@ export default function PaymentPage() {
                     type="button"
                     onClick={placeOrder}
                     disabled={submitted}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#00236F] px-6 py-2 font-heading text-base font-semibold leading-4 text-white shadow-[0px_4px_6px_rgba(0,35,111,0.2)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex sm:flex-1 items-center justify-center gap-2 rounded-xl bg-[#00236F] sm:px-6 px-3 py-2 font-heading text-base font-semibold leading-4 text-white shadow-[0px_4px_6px_rgba(0,35,111,0.2)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    Confirm &amp; Place Order
+                    <span className="hidden sm:block">Confirm &amp;</span> Place Order
                     <ArrowRight size={16} strokeWidth={2.2} />
                   </button>
                 </div>
@@ -214,7 +214,7 @@ export default function PaymentPage() {
         )}
 
         {submitted && (
-          <div className="py-8">
+          <div className="">
             <OrderSuccess
               orderId={orderId}
               shopName={shopName}

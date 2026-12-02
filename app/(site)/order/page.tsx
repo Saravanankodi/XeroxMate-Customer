@@ -139,8 +139,8 @@ export default function SpecificationsPage() {
         {/* Page title and progress */}
         <section className="sm:mb-6 mb-4 sm:flex flex-col justify-between gap-4 sm:border-b border-slate-200 sm:bg-white sm:px-5 sm:py-3 md:flex-row md:items-center">
           <div className="mb-2 sm:mb-0">
-            <h1 className="sm:text-2xl text-lg font-bold sm:tracking-tight">
-              Configure Document Customization
+            <h1 className="text-2xl font-bold sm:tracking-tight">
+              <span className="hidden sm:block">Configure</span> Document Customization
             </h1>
 
             <p className="mt-1 hidden sm:block text-sm text-slate-500">
