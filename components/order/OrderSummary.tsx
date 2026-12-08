@@ -1,7 +1,7 @@
 
 "use client";
 
-import { PrintShop } from "@/data/store-types";
+import type { PrintShopApi } from "@/types/shop";
 import {
   ArrowRight,
   ArrowLeft,
@@ -14,7 +14,7 @@ import {
 
 
 type OrderSummaryProps = {
-  shop: PrintShop;
+  shop: PrintShopApi;
   fileName: string;
   pageCount: number;
   quantity?: number;

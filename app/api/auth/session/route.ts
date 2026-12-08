@@ -14,6 +14,17 @@ type SessionRequest = {
   };
 };
 
+function isSecureRequest(request: Request) {
+  const forwardedProto = request.headers.get("x-forwarded-proto");
+  const proto = forwardedProto?.split(",")[0]?.trim();
+
+  if (proto) {
+    return proto === "https";
+  }
+
+  return new URL(request.url).protocol === "https:";
+}
+
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as SessionRequest;
@@ -40,7 +51,7 @@ export async function POST(request: Request) {
       email: decodedToken.email,
     });
 
-    await setSessionCookie(sessionCookie);
+    await setSessionCookie(sessionCookie, isSecureRequest(request));
 
     return NextResponse.json({
       ok: true,

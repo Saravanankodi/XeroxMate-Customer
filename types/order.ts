@@ -1,13 +1,17 @@
 
-import type { FulfillmentMode } from "@/data/store-types";
+import type { FulfillmentMode } from "@/types/shop";
 import type { PrintSettings } from "@/lib/order-draft";
 
 export type OrderStatus =
+  | "pending_payment"
   | "awaiting_acceptance"
+  | "accepted"
   | "processing"
   | "ready_for_pickup"
+  | "out_for_delivery"
   | "completed"
-  | "cancelled";
+  | "cancelled"
+  | "payment_failed";
 
 export type OrderTab =
   | "active"

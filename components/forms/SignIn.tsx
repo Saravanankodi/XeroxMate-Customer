@@ -120,7 +120,7 @@ export default function SignIn() {
           )}
 
           <Button type="submit" fullWidth loading={loading}>
-            Sign In to Customer Workspace
+            {loading ? "Signing you in…" : "Sign In to Customer Workspace"}
           </Button>
 
           <Button
@@ -130,7 +130,7 @@ export default function SignIn() {
             disabled={loading}
             onClick={continueWithGoogle}
           >
-            Continue with Google
+            {loading ? "Please wait…" : "Continue with Google"}
           </Button>
         </form>
 

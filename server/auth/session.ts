@@ -15,22 +15,27 @@ export { SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS };
 
 export async function createSessionCookie(idToken: string) {
   const auth = getAdminAuth();
-  const decodedToken = await auth.verifyIdToken(idToken, true);
-  const sessionCookie = await auth.createSessionCookie(idToken, {
-    expiresIn: SESSION_MAX_AGE_SECONDS * 1000,
-  });
+  const [decodedToken, sessionCookie] = await Promise.all([
+    auth.verifyIdToken(idToken, true),
+    auth.createSessionCookie(idToken, {
+      expiresIn: SESSION_MAX_AGE_SECONDS * 1000,
+    }),
+  ]);
 
   return { decodedToken, sessionCookie };
 }
 
-export async function setSessionCookie(sessionCookie: string) {
+export async function setSessionCookie(
+  sessionCookie: string,
+  secure = process.env.NODE_ENV === "production"
+) {
   const cookieStore = await cookies();
 
   cookieStore.set({
     name: SESSION_COOKIE_NAME,
     value: sessionCookie,
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure,
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_MAX_AGE_SECONDS,

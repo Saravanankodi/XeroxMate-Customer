@@ -3,24 +3,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  X,
   Store,
   Truck,
   MapPin,
   CheckCircle2,
   Minus,
 } from "lucide-react";
-import {
-  DELIVERY_FEE,
-  WRAPPER_FEE,
-  type FulfillmentMode,
-  type PrintShop,
-} from "@/data/store-types";
+import type { FulfillmentMode, PrintShopApi } from "@/types/shop";
 
+const WRAPPER_FEE = 5;
 
 type FulfillmentModalProps = {
   open: boolean;
-  shop: PrintShop;
+  shop: PrintShopApi;
   fileName: string;
   pageCount: number;
   quantity?: number;
@@ -98,7 +93,7 @@ export default function FulfillmentModal({
   if (!open) return null;
 
   const printCost = shop.printCost * pageCount * quantity;
-  const deliveryFee = fulfillment === "delivery" ? DELIVERY_FEE : 0;
+  const deliveryFee = fulfillment === "delivery" ? shop.pricing.deliveryFee : 0;
   const wrapperFee = wrapper ? WRAPPER_FEE : 0;
   const total = printCost + deliveryFee + wrapperFee;
 
@@ -251,7 +246,7 @@ export default function FulfillmentModal({
               </span>
 
               <span className="shrink-0 text-xs font-semibold text-slate-500">
-                +₹{DELIVERY_FEE}
+                +₹{shop.pricing.deliveryFee}
               </span>
 
               <span

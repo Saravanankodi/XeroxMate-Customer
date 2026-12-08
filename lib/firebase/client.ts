@@ -1,10 +1,5 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
-import {
-  browserLocalPersistence,
-  getAuth,
-  setPersistence,
-  type Auth,
-} from "firebase/auth";
+import { getAuth, type Auth } from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -16,7 +11,6 @@ const firebaseConfig = {
 };
 
 let authInstance: Auth | null = null;
-let persistencePromise: Promise<void> | null = null;
 
 function getFirebaseApp(): FirebaseApp {
   if (getApps().length > 0) {
@@ -42,13 +36,6 @@ export function getFirebaseAuth(): Auth {
   }
 
   authInstance = getAuth(getFirebaseApp());
-
-  if (typeof window !== "undefined") {
-    persistencePromise ??= setPersistence(
-      authInstance,
-      browserLocalPersistence
-    ).catch(() => undefined);
-  }
 
   return authInstance;
 }

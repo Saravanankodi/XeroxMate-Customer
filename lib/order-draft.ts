@@ -15,7 +15,20 @@ export type PrintSettings = {
   instructions: string;
 };
 
+export type UploadedDocumentDraft = {
+  /** R2 object key (customer-scoped). Only verified uploads should be stored here. */
+  fileKey: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  pageCount: number | null;
+  verifiedAt: string;
+};
+
 export type OrderDraft = {
+  /** Verified uploaded documents. Never store raw file bytes here. */
+  documents: UploadedDocumentDraft[];
+  /** Legacy single-file fields kept for compatibility with existing UI; derived from documents[0]. */
   fileName?: string;
   fileSize?: number;
   pageCount: number;
@@ -35,7 +48,8 @@ export type OrderDraft = {
 const STORAGE_KEY = "xeroxmate-order-draft";
 
 const EMPTY_DRAFT: OrderDraft = {
-  pageCount: 2,
+  documents: [],
+  pageCount: 0,
   wrapper: false,
   deliveryFee: 0,
   wrapperFee: 0,
@@ -44,6 +58,36 @@ const EMPTY_DRAFT: OrderDraft = {
 
 let cachedDraft: OrderDraft | null = null;
 const listeners = new Set<() => void>();
+
+function normalizeDraft(input: Partial<OrderDraft> | null | undefined): OrderDraft {
+  const documents = Array.isArray(input?.documents)
+    ? input.documents.filter(
+        (doc): doc is UploadedDocumentDraft =>
+          !!doc &&
+          typeof doc === "object" &&
+          typeof doc.fileKey === "string" &&
+          typeof doc.fileName === "string" &&
+          typeof doc.fileType === "string" &&
+          typeof doc.fileSize === "number" &&
+          typeof doc.verifiedAt === "string"
+      )
+    : [];
+
+  const primary = documents[0];
+  const pageCount =
+    typeof input?.pageCount === "number" && input.pageCount > 0
+      ? input.pageCount
+      : documents.reduce((sum, doc) => sum + (doc.pageCount ?? 0), 0);
+
+  return {
+    ...EMPTY_DRAFT,
+    ...input,
+    documents,
+    fileName: primary?.fileName ?? input?.fileName,
+    fileSize: primary?.fileSize ?? input?.fileSize,
+    pageCount,
+  };
+}
 
 function readStoredDraft(): OrderDraft {
   if (typeof window === "undefined") return EMPTY_DRAFT;
@@ -55,7 +99,7 @@ function readStoredDraft(): OrderDraft {
 
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<OrderDraft>;
-      cachedDraft = { ...EMPTY_DRAFT, ...parsed };
+      cachedDraft = normalizeDraft(parsed);
     } else {
       cachedDraft = EMPTY_DRAFT;
     }
@@ -76,7 +120,7 @@ function emit() {
 }
 
 export function updateOrderDraft(patch: Partial<OrderDraft>) {
-  const next = { ...readStoredDraft(), ...patch };
+  const next = normalizeDraft({ ...readStoredDraft(), ...patch });
   cachedDraft = next;
 
   try {

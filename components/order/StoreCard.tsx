@@ -1,7 +1,7 @@
 
 "use client";
 
-import { PrintShop } from "@/data/store-types";
+import type { PrintShopApi } from "@/types/shop";
 import {
   Check,
   Clock3,
@@ -13,9 +13,9 @@ import {
 
 
 type StoreCardProps = {
-  shop: PrintShop;
+  shop: PrintShopApi;
   selected: boolean;
-  onSelect: (shop: PrintShop) => void;
+  onSelect: (shop: PrintShopApi) => void;
 };
 
 export default function StoreCard({

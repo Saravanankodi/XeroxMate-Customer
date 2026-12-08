@@ -1,59 +1,122 @@
-
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { MapPin, Store, Info, X, ReceiptText } from "lucide-react";
-
+import { MapPin, Store, Info, X, ReceiptText, AlertCircle, Loader2 } from "lucide-react";
 
 import OrderStepper from "@/components/layout/OrderStepper";
-
 import StoreSearch from "@/components/order/StoreSearch";
 import StoreCard from "@/components/order/StoreCard";
 import OrderSummary from "@/components/order/OrderSummary";
 import FulfillmentModal from "@/components/order/FulfillmentModal";
-import {
-  DELIVERY_FEE,
-  WRAPPER_FEE,
-  type FulfillmentMode,
-  type PrintShop,
-  sampleShops,
-} from "@/data/store-types";
 import { useOrderDraft } from "@/lib/order-draft";
+import type { FulfillmentMode, PrintShopApi } from "@/types/shop";
+
+const WRAPPER_FEE = 5;
+
+type ShopsApiResponse = {
+  shops?: PrintShopApi[];
+  error?: string;
+};
 
 export default function StoreSelectionPage() {
   const router = useRouter();
   const { draft, updateDraft } = useOrderDraft();
 
+  const [shops, setShops] = useState<PrintShopApi[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [manualShopId, setManualShopId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
 
-  const selectedShop =
-    sampleShops.find(
-      (shop) => shop.id === (manualShopId ?? draft.shopId),
-    ) ?? sampleShops[0];
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadShops() {
+      setLoading(true);
+      setError(null);
+
+      try {
+        const response = await fetch("/api/shops", {
+          method: "GET",
+          cache: "no-store",
+        });
+        const payload = (await response.json().catch(() => ({}))) as ShopsApiResponse;
+
+        if (!response.ok) {
+          throw new Error(payload.error || "Unable to load print shops.");
+        }
+
+        if (!cancelled) {
+          setShops(Array.isArray(payload.shops) ? payload.shops : []);
+        }
+      } catch (loadError) {
+        if (!cancelled) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Unable to load print shops."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadShops();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function retryLoadShops() {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/shops", {
+        method: "GET",
+        cache: "no-store",
+      });
+      const payload = (await response.json().catch(() => ({}))) as ShopsApiResponse;
+      if (!response.ok) {
+        throw new Error(payload.error || "Unable to load print shops.");
+      }
+      setShops(Array.isArray(payload.shops) ? payload.shops : []);
+    } catch (loadError) {
+      setError(
+        loadError instanceof Error ? loadError.message : "Unable to load print shops."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const selectedShop = useMemo(() => {
+    if (shops.length === 0) return null;
+    return (
+      shops.find((shop) => shop.id === (manualShopId ?? draft.shopId)) ??
+      shops[0]
+    );
+  }, [shops, manualShopId, draft.shopId]);
 
   const filteredShops = useMemo(() => {
     const query = search.trim().toLowerCase();
+    if (!query) return shops;
 
-    if (!query) return sampleShops;
-
-    return sampleShops.filter((shop) =>
-      [
-        shop.name,
-        shop.address,
-        shop.locality,
-        shop.distance,
-      ]
+    return shops.filter((shop) =>
+      [shop.name, shop.address, shop.locality, shop.distance]
         .join(" ")
         .toLowerCase()
-        .includes(query),
+        .includes(query)
     );
-  }, [search]);
+  }, [search, shops]);
 
-  function handleShopSelect(shop: PrintShop) {
+  function handleShopSelect(shop: PrintShopApi) {
     setManualShopId(shop.id);
   }
 
@@ -62,6 +125,8 @@ export default function StoreSelectionPage() {
     deliveryAddress: string;
     wrapper: boolean;
   }) {
+    if (!selectedShop) return;
+
     updateDraft({
       shopId: selectedShop.id,
       shopName: selectedShop.name,
@@ -69,22 +134,27 @@ export default function StoreSelectionPage() {
       fulfillment: details.fulfillment,
       deliveryAddress: details.deliveryAddress,
       wrapper: details.wrapper,
-      deliveryFee: details.fulfillment === "delivery" ? DELIVERY_FEE : 0,
+      deliveryFee:
+        details.fulfillment === "delivery" ? selectedShop.pricing.deliveryFee : 0,
       wrapperFee: details.wrapper ? WRAPPER_FEE : 0,
       printingCost:
-        selectedShop.printCost *
-        draft.pageCount *
-        (draft.settings?.quantity ?? 1),
+        selectedShop.printCost * draft.pageCount * (draft.settings?.quantity ?? 1),
     });
 
     setModalOpen(false);
     router.push("/order/payment");
   }
 
+  const estimatedTotal = selectedShop
+    ? Math.max(
+        0,
+        selectedShop.printCost * draft.pageCount * (draft.settings?.quantity ?? 1)
+      )
+    : 0;
+
   return (
     <div className="flex flex-1 flex-col bg-[#f8f8fd] text-slate-800">
       <main className="mx-auto w-full max-w-screen flex-1 px-4 py-5 sm:px-6 lg:px-8">
-        {/* Heading */}
         <section className="mb-2 sm:mb-4 flex flex-col justify-between gap-3 sm:border-b border-slate-200 sm:bg-white sm:px-4 sm:py-3 md:flex-row md:items-center">
           <div>
             <h1 className="text-2xl max-sm:text-center font-bold tracking-tight">
@@ -94,56 +164,96 @@ export default function StoreSelectionPage() {
             <p className="mt-1 hidden sm:block max-w-2xl text-sm leading-4 text-slate-500">
               Showing verified XeroxMate stations equipped with duplex
               laser hardware. Estimated subtotal is calculated using
-              sample vendor pricing.
+              shop pricing.
             </p>
           </div>
 
           <OrderStepper currentStep={3} />
         </section>
 
-        {/* Main content */}
         <div className="grid items-start gap-5 lg:grid-cols-[1.2fr_0.8fr]">
-          {/* Left: search and nearby shops */}
           <section className="min-w-0">
             <StoreSearch value={search} onChange={setSearch} />
 
             <div className="mb-3 mt-3 sm:flex items-center justify-between gap-3">
               <p className="text-xs max-sm:text-right text-slate-500">
-                {filteredShops.length} print{" "}
-                {filteredShops.length === 1 ? "shop" : "shops"} found
+                {loading
+                  ? "Loading print shops..."
+                  : `${filteredShops.length} print ${
+                      filteredShops.length === 1 ? "shop" : "shops"
+                    } found`}
               </p>
 
               <span className="hidden sm:flex items-center gap-1 text-xs text-slate-500">
                 <MapPin size={12} className="text-blue-600" />
-                Sample nearby results
+                Nearby results
               </span>
             </div>
 
             <div className="space-y-3 pb-20 lg:pb-0">
-              {filteredShops.map((shop) => (
-                <StoreCard
-                  key={shop.id}
-                  shop={shop}
-                  selected={selectedShop.id === shop.id}
-                  onSelect={handleShopSelect}
-                />
-              ))}
-
-              {filteredShops.length === 0 && (
-                <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center">
-                  <Store
-                    size={26}
-                    className="mx-auto text-slate-400"
+              {loading && (
+                <div className="rounded-xl border border-slate-200 bg-white px-5 py-12 text-center">
+                  <Loader2
+                    size={24}
+                    className="mx-auto animate-spin text-blue-700"
                   />
+                  <p className="mt-3 text-sm font-medium text-slate-700">
+                    Loading print shops...
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Fetching active shops and pricing.
+                  </p>
+                </div>
+              )}
 
+              {!loading && error && (
+                <div className="rounded-xl border border-rose-200 bg-white px-5 py-10 text-center">
+                  <AlertCircle size={26} className="mx-auto text-rose-500" />
+                  <h2 className="mt-3 text-sm font-semibold text-slate-800">
+                    Could not load print shops
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">{error}</p>
+                  <button
+                    type="button"
+                    onClick={() => void retryLoadShops()}
+                    className="mt-4 rounded-lg bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                  >
+                    Try again
+                  </button>
+                </div>
+              )}
+
+              {!loading && !error &&
+                filteredShops.map((shop) => (
+                  <StoreCard
+                    key={shop.id}
+                    shop={shop}
+                    selected={selectedShop?.id === shop.id}
+                    onSelect={handleShopSelect}
+                  />
+                ))}
+
+              {!loading && !error && shops.length === 0 && (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center">
+                  <Store size={26} className="mx-auto text-slate-400" />
+                  <h2 className="mt-3 text-sm font-semibold">
+                    No active print shops available
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Shops will appear here once they are active in Firestore.
+                  </p>
+                </div>
+              )}
+
+              {!loading && !error && shops.length > 0 && filteredShops.length === 0 && (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center">
+                  <Store size={26} className="mx-auto text-slate-400" />
                   <h2 className="mt-3 text-sm font-semibold">
                     No print shops found
                   </h2>
-
                   <p className="mt-1 text-xs text-slate-500">
                     Try another shop name, street, or locality.
                   </p>
-
                   <button
                     type="button"
                     onClick={() => setSearch("")}
@@ -156,55 +266,58 @@ export default function StoreSelectionPage() {
             </div>
 
             <div className="hidden mt-4 sm:flex items-start gap-2 rounded-lg border border-sky-100 bg-sky-50 p-3">
-              <Info
-                size={14}
-                className="mt-0.5 shrink-0 text-sky-700"
-              />
-
+              <Info size={14} className="mt-0.5 shrink-0 text-sky-700" />
               <p className="text-xs leading-4 text-slate-600">
-                Shop locations, reviews, hours, and prices shown here
-                are demonstration data. Connect your shop API for
-                verified locations and live availability.
+                Shop listings and pricing are loaded from Firestore. Only active
+                shops are shown for ordering.
               </p>
             </div>
           </section>
 
-          {/* Right: selected shop and order summary */}
           <div className="hidden lg:block lg:sticky lg:top-5">
-            <OrderSummary
-              shop={selectedShop}
-              fileName={draft.fileName ?? "Document.pdf"}
-              pageCount={draft.pageCount}
-              quantity={draft.settings?.quantity ?? 1}
-              onContinue={() => setModalOpen(true)}
-              onBack={() => router.push("/order")}
-            />
+            {selectedShop ? (
+              <OrderSummary
+                shop={selectedShop}
+                fileName={draft.fileName ?? "Document.pdf"}
+                pageCount={draft.pageCount}
+                quantity={draft.settings?.quantity ?? 1}
+                onContinue={() => setModalOpen(true)}
+                onBack={() => router.push("/order")}
+              />
+            ) : (
+              <aside className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 className="text-base font-bold">Order Summary</h2>
+                <p className="mt-2 text-sm text-slate-500">
+                  {loading
+                    ? "Loading shop details..."
+                    : "Select an active print shop to continue."}
+                </p>
+              </aside>
+            )}
           </div>
         </div>
       </main>
 
-      {/* Mobile Order Summary Button */}
-      <div className={`lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 p-3 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-60
-        ${
-          modalOpen ? 'hidden' : ""
-        }`}>
+      <div
+        className={`lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 p-3 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-60 ${
+          modalOpen ? "hidden" : ""
+        }`}
+      >
         <button
           type="button"
           onClick={() => setSummaryOpen(true)}
-          className="flex h-11 w-full items-center justify-between rounded-lg bg-linear-to-r from-blue-900 to-blue-600 px-4 text-white font-semibold shadow-sm"
+          disabled={!selectedShop || loading}
+          className="flex h-11 w-full items-center justify-between rounded-lg bg-linear-to-r from-blue-900 to-blue-600 px-4 text-white font-semibold shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
         >
           <span className="flex items-center gap-2">
             <ReceiptText size={18} />
             View Order Summary
           </span>
-          <span className="text-lg font-bold">
-            ₹{Math.max(0, selectedShop.printCost * draft.pageCount * (draft.settings?.quantity ?? 1)).toFixed(2)}
-          </span>
+          <span className="text-lg font-bold">₹{estimatedTotal.toFixed(2)}</span>
         </button>
       </div>
 
-      {/* Mobile Order Summary Popup */}
-      {summaryOpen && (
+      {summaryOpen && selectedShop && (
         <div className="lg:hidden fixed inset-0 z-70 flex items-end justify-center">
           <div
             className="absolute inset-0 bg-black/40"
@@ -240,17 +353,18 @@ export default function StoreSelectionPage() {
         </div>
       )}
 
-      {/* Pickup / delivery modal */}
-      <FulfillmentModal
-        open={modalOpen}
-        shop={selectedShop}
-        fileName={draft.fileName ?? "Document.pdf"}
-        pageCount={draft.pageCount}
-        quantity={draft.settings?.quantity ?? 1}
-        wrapperDefault={draft.wrapper}
-        onClose={() => setModalOpen(false)}
-        onConfirm={handleFulfillmentConfirm}
-      />
+      {selectedShop && (
+        <FulfillmentModal
+          open={modalOpen}
+          shop={selectedShop}
+          fileName={draft.fileName ?? "Document.pdf"}
+          pageCount={draft.pageCount}
+          quantity={draft.settings?.quantity ?? 1}
+          wrapperDefault={draft.wrapper}
+          onClose={() => setModalOpen(false)}
+          onConfirm={handleFulfillmentConfirm}
+        />
+      )}
     </div>
   );
 }

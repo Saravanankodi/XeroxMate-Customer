@@ -1,9 +1,8 @@
-
 "use client";
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, CreditCard } from "lucide-react";
+import { ArrowLeft, ArrowRight, CreditCard, Loader2, AlertCircle } from "lucide-react";
 
 import OrderStepper from "@/components/layout/OrderStepper";
 import PaymentMethod, {
@@ -13,6 +12,7 @@ import PaymentSummary from "@/components/order/PaymentSummary";
 import OrderSuccess from "@/components/order/OrderSuccess";
 import ShopOperatorNotes from "@/components/order/ShopOperatorNotes";
 import PrintShopCard from "@/components/order/PrintShopCard";
+import PaymentButton from "@/components/order/PaymentButton";
 
 import { useOrderDraft } from "@/lib/order-draft";
 import { addPlacedOrder } from "@/lib/placed-orders";
@@ -27,20 +27,39 @@ function getPaymentLabel(paymentType: PaymentType) {
     case "CashOnDelivery":
       return "Cash on Delivery";
     case "payAdvance":
-      return "50% Advance · Payment not processed";
+      return "50% Advance";
     default:
-      return "UPI selected · Payment not processed";
+      return "UPI selected";
   }
+}
+
+function getPaymentMethod(paymentType: PaymentType): "razorpay_full" | "razorpay_advance" | "pay_at_shop" | "cash_on_delivery" {
+  switch (paymentType) {
+    case "payFull":
+      return "razorpay_full";
+    case "payAdvance":
+      return "razorpay_advance";
+    case "CashOnDelivery":
+      return "cash_on_delivery";
+    case "payAtShop":
+    default:
+      return "pay_at_shop";
+  }
+}
+
+function isOnlinePayment(paymentType: PaymentType) {
+  return paymentType === "payFull" || paymentType === "payAdvance";
 }
 
 export default function PaymentPage() {
   const router = useRouter();
   const { draft, updateDraft, resetDraft } = useOrderDraft();
 
-  const [paymentType, setPaymentType] =
-    useState<PaymentType>("payFull");
+  const [paymentType, setPaymentType] = useState<PaymentType>("payFull");
   const [submitted, setSubmitted] = useState(false);
-  const [orderId, setOrderId] = useState("XM-DEMO-1024");
+  const [orderId, setOrderId] = useState<string | null>(null);
+  const [isCreatingOrder, setIsCreatingOrder] = useState(false);
+  const [createOrderError, setCreateOrderError] = useState<string | null>(null);
 
   const shopName = draft.shopName ?? "Tamil Printers";
   const shopAddress =
@@ -54,67 +73,123 @@ export default function PaymentPage() {
   const wrapperFee = draft.wrapperFee ?? 0;
   const operatorNotes = draft.operatorNotes ?? "";
 
-  // Keep the calculation consistent with PaymentSummary.
-  const subtotal =
-    printingCost + deliveryFee + wrapperFee + PLATFORM_FEE;
-
+  const subtotal = printingCost + deliveryFee + wrapperFee + PLATFORM_FEE;
   const subsidy = Math.min(CAMPUS_SUBSIDY, subtotal);
   const total = Math.max(0, subtotal - subsidy);
 
-  const paidOnline =
-    paymentType === "payAdvance" ? total / 2 : 0;
-
   const fulfillmentMode =
-    draft.fulfillment === "delivery"
-      ? "Home Delivery"
-      : "Pickup At Shop";
+    draft.fulfillment === "delivery" ? "Home Delivery" : "Pickup At Shop";
 
-  function placeOrder() {
-    if (submitted) return;
+  const paymentMethod = getPaymentMethod(paymentType);
+  const isOnline = isOnlinePayment(paymentType);
+  const amountToPay = paymentType === "payAdvance" ? total / 2 : total;
+  const amountDisplay = `₹${amountToPay.toFixed(2)}`;
 
-    const nextOrderId = `XM-${Date.now()
-      .toString()
-      .slice(-6)}`;
+  async function createOrderOnServer() {
+    if (isCreatingOrder) return null;
 
-    const shopInitials = shopName
-      .split(" ")
-      .filter(Boolean)
-      .map((word) => word[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase();
+    setIsCreatingOrder(true);
+    setCreateOrderError(null);
 
-    addPlacedOrder({
-      id: nextOrderId,
-      status: "awaiting_acceptance",
-      submittedAt: new Date().toISOString(),
-      shopName,
-      shopInitials,
-      shopAddress,
-      rating: 5.0,
-      location: shopAddress,
-      total,
-      balanceDue: Math.max(0, total - paidOnline),
-      paymentMethod: getPaymentLabel(paymentType),
-      pickupPin: String(
-        Math.floor(1000 + Math.random() * 9000)
-      ),
-      pickupToken: `${nextOrderId}-TN-KUM`,
-      documentName: fileName,
-      documentPages: pageCount,
-      documentSize: draft.fileSize
-        ? `${(draft.fileSize / (1024 * 1024)).toFixed(2)} MB`
-        : undefined,
-      documentCost: printingCost,
-      deliveryFee,
-      wrapperFee,
-      settings: draft.settings,
-      fulfillment: draft.fulfillment,
-    });
+      try {
+        const idempotencyKey = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        const response = await fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            shopId: draft.shopId,
+            fulfillmentMode: draft.fulfillment,
+            deliveryAddress: draft.deliveryAddress,
+            paymentMethod,
+            customerNote: operatorNotes,
+            documents: draft.documents.map((doc) => ({
+              fileKey: doc.fileKey,
+              fileName: doc.fileName,
+              fileType: doc.fileType,
+              fileSize: doc.fileSize,
+              pageCount: doc.pageCount,
+              settings: draft.settings,
+            })),
+            idempotencyKey,
+          }),
+        });
 
-    setOrderId(nextOrderId);
-    setSubmitted(true);
+      const data = await response.json();
+
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Failed to create order");
+      }
+
+      return data.order.id;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to create order";
+      setCreateOrderError(message);
+      return null;
+    } finally {
+      setIsCreatingOrder(false);
+    }
   }
+
+  async function handlePlaceOrder() {
+    if (submitted || isCreatingOrder) return;
+
+    if (isOnline) {
+      const createdOrderId = await createOrderOnServer();
+      if (!createdOrderId) return;
+
+      setOrderId(createdOrderId);
+      setSubmitted(true);
+    } else {
+      const nextOrderId = `XM-${Date.now().toString().slice(-6)}`;
+
+      const shopInitials = shopName
+        .split(" ")
+        .filter(Boolean)
+        .map((word) => word[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase();
+
+      addPlacedOrder({
+        id: nextOrderId,
+        status: "awaiting_acceptance",
+        submittedAt: new Date().toISOString(),
+        shopName,
+        shopInitials,
+        shopAddress,
+        rating: 5.0,
+        location: shopAddress,
+        total,
+        balanceDue: total,
+        paymentMethod: getPaymentLabel(paymentType),
+        pickupPin: String(Math.floor(1000 + Math.random() * 9000)),
+        pickupToken: `${nextOrderId}-TN-KUM`,
+        documentName: fileName,
+        documentPages: pageCount,
+        documentSize: draft.fileSize
+          ? `${(draft.fileSize / (1024 * 1024)).toFixed(2)} MB`
+          : undefined,
+        documentCost: printingCost,
+        deliveryFee,
+        wrapperFee,
+        settings: draft.settings,
+        fulfillment: draft.fulfillment,
+      });
+
+      setOrderId(nextOrderId);
+      setSubmitted(true);
+    }
+  }
+
+  function handlePaymentSuccess(paymentId: string) {
+    console.log("Payment successful:", paymentId);
+  }
+
+  function handlePaymentFailure(error: string) {
+    console.error("Payment failed:", error);
+  }
+
+  const paidOnline = isOnline && !isCreatingOrder ? amountToPay : 0;
 
   return (
     <div className="flex flex-1 flex-col bg-[#FAF8FF] text-[#131B2E]">
@@ -131,9 +206,6 @@ export default function PaymentPage() {
                   <h1 className="font-heading text-xl sm:text-2xl font-bold sm:leading-7 tracking-[-0.45px] text-[#0F172A]">
                     Review &amp; Instant Pay
                   </h1>
-                  {/* <p className="sm:mt-1 text-xs sm:leading-4 text-[#444651]">
-                    Order ID: #{orderId}
-                  </p> */}
                 </div>
               </div>
 
@@ -149,9 +221,7 @@ export default function PaymentPage() {
 
                 <ShopOperatorNotes
                   value={operatorNotes}
-                  onChange={(value) =>
-                    updateDraft({ operatorNotes: value })
-                  }
+                  onChange={(value) => updateDraft({ operatorNotes: value })}
                 />
 
                 <PrintShopCard
@@ -178,9 +248,7 @@ export default function PaymentPage() {
                   printMode="B/W Duplex"
                   fulfillmentMode={fulfillmentMode}
                   deliveryAddress={
-                    draft.fulfillment === "delivery"
-                      ? shopAddress
-                      : "—"
+                    draft.fulfillment === "delivery" ? shopAddress : "—"
                   }
                   paymentScheme={getPaymentLabel(paymentType)}
                   operatorInstructions={operatorNotes || "—"}
@@ -188,32 +256,85 @@ export default function PaymentPage() {
                   platformFee={PLATFORM_FEE}
                 />
 
-                <div className="flex max-sm:justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => router.push("/order/store")}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#F2F3FF] px-4 py-2 text-base font-bold leading-5 text-[#131B2E] transition hover:bg-[#E5E8FF]"
-                  >
-                    <ArrowLeft size={16} strokeWidth={2.2} />
-                    Back
-                  </button>
+                {isOnline && orderId && (
+                  <PaymentButton
+                    orderId={orderId}
+                    mode={paymentType === "payAdvance" ? "advance" : "full"}
+                    amountDisplay={amountDisplay}
+                    onSuccess={handlePaymentSuccess}
+                    onFailure={handlePaymentFailure}
+                    disabled={isCreatingOrder}
+                    className="w-full"
+                  />
+                )}
 
-                  <button
-                    type="button"
-                    onClick={placeOrder}
-                    disabled={submitted}
-                    className="inline-flex sm:flex-1 items-center justify-center gap-2 rounded-xl bg-[#00236F] sm:px-6 px-3 py-2 font-heading text-base font-semibold leading-4 text-white shadow-[0px_4px_6px_rgba(0,35,111,0.2)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <span className="hidden sm:block">Confirm &amp;</span> Place Order
-                    <ArrowRight size={16} strokeWidth={2.2} />
-                  </button>
-                </div>
+                {!isOnline && (
+                  <div className="flex max-sm:justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => router.push("/order/store")}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#F2F3FF] px-4 py-2 text-base font-bold leading-5 text-[#131B2E] transition hover:bg-[#E5E8FF]"
+                    >
+                      <ArrowLeft size={16} strokeWidth={2.2} />
+                      Back
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handlePlaceOrder}
+                      disabled={submitted || isCreatingOrder}
+                      className="inline-flex sm:flex-1 items-center justify-center gap-2 rounded-xl bg-[#00236F] sm:px-6 px-3 py-2 font-heading text-base font-semibold leading-4 text-white shadow-[0px_4px_6px_rgba(0,35,111,0.2)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <span className="hidden sm:block">Confirm &amp;</span> Place Order
+                      <ArrowRight size={16} strokeWidth={2.2} />
+                    </button>
+                  </div>
+                )}
+
+                {isOnline && !orderId && !isCreatingOrder && (
+                  <div className="flex max-sm:justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => router.push("/order/store")}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#F2F3FF] px-4 py-2 text-base font-bold leading-5 text-[#131B2E] transition hover:bg-[#E5E8FF]"
+                    >
+                      <ArrowLeft size={16} strokeWidth={2.2} />
+                      Back
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handlePlaceOrder}
+                      disabled={submitted || isCreatingOrder}
+                      className="inline-flex sm:flex-1 items-center justify-center gap-2 rounded-xl bg-[#00236F] sm:px-6 px-3 py-2 font-heading text-base font-semibold leading-4 text-white shadow-[0px_4px_6px_rgba(0,35,111,0.2)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <span className="hidden sm:block">Create Order &amp;</span> Continue
+                      <ArrowRight size={16} strokeWidth={2.2} />
+                    </button>
+                  </div>
+                )}
+
+                {isOnline && isCreatingOrder && (
+                  <div className="flex items-center justify-center gap-2 px-4 py-3 text-center text-sm text-[#444651]">
+                    <Loader2 size={16} className="animate-spin" strokeWidth={2.5} />
+                    <span>Creating order...</span>
+                  </div>
+                )}
+
+                {createOrderError && (
+                  <div className="rounded-xl bg-red-50 border border-red-200 p-4">
+                    <p className="text-red-700 flex items-center gap-2">
+                      <AlertCircle size={16} strokeWidth={2} />
+                      {createOrderError}
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
           </>
         )}
 
-        {submitted && (
+        {submitted && orderId && (
           <div className="">
             <OrderSuccess
               orderId={orderId}
