@@ -1,5 +1,13 @@
 import type { Timestamp } from "firebase-admin/firestore";
 
+import type {
+  DetectedPaperSize,
+  Orientation,
+  PagesPerSide,
+  PaperSize,
+  PrintSides,
+} from "@/server/printing/types";
+
 /**
  * Firestore collection layout (Phase 1 design; only `customer` exists today).
  *
@@ -293,6 +301,41 @@ export type OrderPricing = {
   currency: "INR";
 };
 
+/**
+ * Immutable paper-based printing snapshot captured on an order document.
+ * Historical orders keep the pricing version so later price changes do not
+ * rewrite what the customer was charged.
+ */
+export type OrderDocumentPrintingSnapshot = {
+  /** Analysis id used to derive the authoritative page count. */
+  analysisId: string;
+  /** Paper pricing version active at order time. */
+  pricingVersion: string;
+  /** Paper price document id active at order time. */
+  priceId: string;
+  /** Authoritative page count from the rendered PDF. */
+  totalPages: number;
+  pagesPerSide: PagesPerSide;
+  sides: PrintSides;
+  /** Output paper size selected by the customer. */
+  paperSize: PaperSize;
+  orientation: Orientation;
+  copies: number;
+  wastagePercent: number;
+  wastageSheets: number;
+  sheetsPerCopy: number;
+  totalSheets: number;
+  billableSheets: number;
+  /** Paper price per sheet in INR rupees at order time. */
+  pricePerSheet: number;
+  /** Total paper cost for this document in INR rupees at order time. */
+  paperCost: number;
+  currency: "INR";
+  /** Detected source page sizes, for operator reference. */
+  detectedPaperSizes: DetectedPaperSize[];
+  hasMixedSizes: boolean;
+};
+
 export type OrderDocumentDocument = {
   /** Parent order id (denormalized for safety checks). */
   orderId: string;
@@ -312,6 +355,8 @@ export type OrderDocumentDocument = {
   settings: DocumentPrintSettings;
   /** Server-computed print cost for this document in INR rupees. */
   printCost: number;
+  /** Paper-based printing snapshot when the customer chose paper pricing. */
+  printing: OrderDocumentPrintingSnapshot | null;
   createdAt: FirestoreDateField;
   updatedAt: FirestoreDateField;
 };

@@ -14,6 +14,20 @@ import type { FulfillmentMode, PrintShopApi } from "@/types/shop";
 
 const WRAPPER_FEE = 5;
 
+function isColorMode(color?: string) {
+  const normalized = (color ?? "").toLowerCase();
+  return normalized.includes("color") || normalized.includes("colour");
+}
+
+function isDuplexMode(sides?: string) {
+  const normalized = (sides ?? "").toLowerCase();
+  return normalized.includes("double") || normalized.includes("duplex") || normalized.includes("both");
+}
+
+function roundMoney(amount: number) {
+  return Math.round((amount + Number.EPSILON) * 100) / 100;
+}
+
 type ShopsApiResponse = {
   shops?: PrintShopApi[];
   error?: string;
@@ -116,6 +130,24 @@ export default function StoreSelectionPage() {
     );
   }, [search, shops]);
 
+  const estimatedPrintCost = useMemo(() => {
+    if (!selectedShop) return 0;
+    const { basePrintCostPerPage, colorSurchargePerPage, duplexSurchargePerPage } =
+      selectedShop.pricing;
+
+    return draft.documents.reduce((sum, doc) => {
+      if (doc.printing && doc.paperPreview?.selection && doc.paperPreview.calculation) {
+        return sum + doc.paperPreview.calculation.totalPaperCost;
+      }
+      const pages = doc.pageCount ?? 0;
+      const quantity = doc.settings?.quantity ?? 1;
+      const color = isColorMode(doc.settings?.color) ? colorSurchargePerPage : 0;
+      const duplex = isDuplexMode(doc.settings?.sides) ? duplexSurchargePerPage : 0;
+      const perPage = Math.max(0, basePrintCostPerPage + color + duplex);
+      return sum + perPage * pages * quantity;
+    }, 0);
+  }, [selectedShop, draft.documents]);
+
   function handleShopSelect(shop: PrintShopApi) {
     setManualShopId(shop.id);
   }
@@ -137,20 +169,14 @@ export default function StoreSelectionPage() {
       deliveryFee:
         details.fulfillment === "delivery" ? selectedShop.pricing.deliveryFee : 0,
       wrapperFee: details.wrapper ? WRAPPER_FEE : 0,
-      printingCost:
-        selectedShop.printCost * draft.pageCount * (draft.settings?.quantity ?? 1),
+      printingCost: roundMoney(estimatedPrintCost),
     });
 
     setModalOpen(false);
     router.push("/order/payment");
   }
 
-  const estimatedTotal = selectedShop
-    ? Math.max(
-        0,
-        selectedShop.printCost * draft.pageCount * (draft.settings?.quantity ?? 1)
-      )
-    : 0;
+  const estimatedTotal = roundMoney(estimatedPrintCost);
 
   return (
     <div className="flex flex-1 flex-col bg-[#f8f8fd] text-slate-800">
@@ -278,9 +304,8 @@ export default function StoreSelectionPage() {
             {selectedShop ? (
               <OrderSummary
                 shop={selectedShop}
-                fileName={draft.fileName ?? "Document.pdf"}
-                pageCount={draft.pageCount}
-                quantity={draft.settings?.quantity ?? 1}
+                documents={draft.documents}
+                printingCost={estimatedPrintCost}
                 onContinue={() => setModalOpen(true)}
                 onBack={() => router.push("/order")}
               />
@@ -337,9 +362,8 @@ export default function StoreSelectionPage() {
             <div className="p-4">
               <OrderSummary
                 shop={selectedShop}
-                fileName={draft.fileName ?? "Document.pdf"}
-                pageCount={draft.pageCount}
-                quantity={draft.settings?.quantity ?? 1}
+                documents={draft.documents}
+                printingCost={estimatedPrintCost}
                 onContinue={() => {
                   setSummaryOpen(false);
                   setModalOpen(true);
@@ -360,6 +384,7 @@ export default function StoreSelectionPage() {
           fileName={draft.fileName ?? "Document.pdf"}
           pageCount={draft.pageCount}
           quantity={draft.settings?.quantity ?? 1}
+          printingCost={estimatedPrintCost}
           wrapperDefault={draft.wrapper}
           onClose={() => setModalOpen(false)}
           onConfirm={handleFulfillmentConfirm}

@@ -14,7 +14,7 @@ import ShopOperatorNotes from "@/components/order/ShopOperatorNotes";
 import PrintShopCard from "@/components/order/PrintShopCard";
 import PaymentButton from "@/components/order/PaymentButton";
 
-import { useOrderDraft } from "@/lib/order-draft";
+import { DEFAULT_PRINT_SETTINGS, useOrderDraft } from "@/lib/order-draft";
 import { addPlacedOrder } from "@/lib/placed-orders";
 
 const CAMPUS_SUBSIDY = 0.04;
@@ -66,8 +66,17 @@ export default function PaymentPage() {
     draft.shopAddress ??
     "No.4 Bismi Nagar, Baburajapuram, Kumbakonam, Tamil Nadu 612302";
 
-  const fileName = draft.fileName ?? "Document.pdf";
+  const fileName =
+    draft.documents.length > 1
+      ? `${draft.documents.length} documents`
+      : draft.documents[0]?.fileName ?? draft.fileName ?? "Document.pdf";
   const pageCount = draft.pageCount ?? 1;
+  const primarySettings = draft.documents[0]?.settings ?? draft.settings;
+  const summaryDocuments = draft.documents.map((doc) => ({
+    fileName: doc.fileName,
+    pageCount: doc.pageCount ?? 0,
+    copies: doc.settings?.quantity ?? 1,
+  }));
   const printingCost = draft.printingCost || 1.5;
   const deliveryFee = draft.deliveryFee ?? 0;
   const wrapperFee = draft.wrapperFee ?? 0;
@@ -108,7 +117,9 @@ export default function PaymentPage() {
               fileType: doc.fileType,
               fileSize: doc.fileSize,
               pageCount: doc.pageCount,
-              settings: draft.settings,
+              settings: doc.settings ?? DEFAULT_PRINT_SETTINGS,
+              printing:
+                doc.printing && doc.paperPreview ? doc.printing : undefined,
             })),
             idempotencyKey,
           }),
@@ -172,7 +183,7 @@ export default function PaymentPage() {
         documentCost: printingCost,
         deliveryFee,
         wrapperFee,
-        settings: draft.settings,
+        settings: draft.documents[0]?.settings ?? DEFAULT_PRINT_SETTINGS,
         fulfillment: draft.fulfillment,
       });
 
@@ -241,11 +252,18 @@ export default function PaymentPage() {
                   shopAddress={shopAddress}
                   fileName={fileName}
                   pageCount={pageCount}
+                  documents={summaryDocuments}
                   printingCost={printingCost}
                   deliveryFee={deliveryFee}
                   wrapperFee={wrapperFee}
                   copyCount={1}
-                  printMode="B/W Duplex"
+                  printMode={
+                    primarySettings
+                      ? `${primarySettings.color === "Colour" ? "Colour" : "B/W"} ${
+                          primarySettings.sides === "Front and back" ? "Duplex" : "Single"
+                        }`
+                      : "B/W Duplex"
+                  }
                   fulfillmentMode={fulfillmentMode}
                   deliveryAddress={
                     draft.fulfillment === "delivery" ? shopAddress : "—"

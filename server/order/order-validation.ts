@@ -7,6 +7,7 @@ import {
   PAYMENT_RECORD_STATUSES,
   PAYMENT_STATUSES,
 } from "@/server/order/order-types";
+import { printingSelectionSchema } from "@/server/printing/validation";
 
 const trimmedString = (min: number, max: number) =>
   z.string().trim().min(min).max(max);
@@ -121,6 +122,11 @@ export const verifiedUploadSchema = z.object({
 
 export const createOrderDocumentSchema = verifiedUploadSchema.extend({
   settings: printSettingsSchema,
+  /**
+   * Optional paper-based printing selection. When present, the server computes
+   * the authoritative page count and paper cost from the stored analysis.
+   */
+  printing: printingSelectionSchema.optional(),
 });
 
 export const createOrderRequestSchema = z

@@ -194,6 +194,26 @@ export async function verifyUploadedObject(params: {
   };
 }
 
+export async function getUploadedObjectBytes(params: {
+  uid: string;
+  fileKey: string;
+}): Promise<Uint8Array> {
+  assertObjectKeyOwnedByUser(params.fileKey, params.uid);
+
+  const object = await getR2Client().send(
+    new GetObjectCommand({
+      Bucket: getR2BucketName(),
+      Key: params.fileKey,
+    })
+  );
+
+  if (!object.Body) {
+    throw new Error("Uploaded object has no body.");
+  }
+
+  return object.Body.transformToByteArray();
+}
+
 export async function createPresignedDownloadUrl(params: {
   uid: string;
   fileKey: string;

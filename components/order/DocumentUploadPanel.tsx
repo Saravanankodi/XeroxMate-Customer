@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -72,9 +72,19 @@ type CompleteResponse = {
   document: UploadedDocumentDraft;
 };
 
+export type PendingUploadItem = {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  progress: number;
+  status: "uploading" | "verifying";
+};
+
 type DocumentUploadPanelProps = {
   documents: UploadedDocumentDraft[];
-  onDocumentsChange: (documents: UploadedDocumentDraft[]) => void;
+  onDocumentAdded: (document: UploadedDocumentDraft) => void;
+  onDocumentRemoved: (fileKey: string) => void;
+  onPendingChange?: (items: PendingUploadItem[]) => void;
   maxFiles?: number;
 };
 
@@ -142,12 +152,28 @@ function uploadToR2(
 
 export default function DocumentUploadPanel({
   documents,
-  onDocumentsChange,
+  onDocumentAdded,
+  onDocumentRemoved,
+  onPendingChange,
   maxFiles = 10,
 }: DocumentUploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<UploadItem[]>([]);
   const [globalError, setGlobalError] = useState("");
+
+  useEffect(() => {
+    if (!onPendingChange) return;
+    const pending = items
+      .filter((item) => item.status === "uploading" || item.status === "verifying")
+      .map((item) => ({
+        id: item.id,
+        fileName: item.file.name,
+        fileSize: item.file.size,
+        progress: item.progress,
+        status: item.status as PendingUploadItem["status"],
+      }));
+    onPendingChange(pending);
+  }, [items, onPendingChange]);
 
   function updateItem(id: string, patch: Partial<UploadItem>) {
     setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
@@ -207,14 +233,8 @@ export default function DocumentUploadPanel({
       }
 
       const completed = await readJson<CompleteResponse>(completeRes);
-      updateItem(item.id, {
-        status: "uploaded",
-        progress: 100,
-        document: completed.document,
-        error: undefined,
-      });
-
-      onDocumentsChange([...documents, completed.document]);
+      removeItem(item.id);
+      onDocumentAdded(completed.document);
     } catch (error) {
       updateItem(item.id, {
         status: "error",
@@ -275,7 +295,7 @@ export default function DocumentUploadPanel({
   }
 
   async function removeDocument(doc: UploadedDocumentDraft) {
-    onDocumentsChange(documents.filter((d) => d.fileKey !== doc.fileKey));
+    onDocumentRemoved(doc.fileKey);
     try {
       await fetch("/api/uploads/delete", {
         method: "POST",
@@ -366,7 +386,7 @@ export default function DocumentUploadPanel({
           </div>
         )}
 
-        {documents.length > 0 && (
+        {/* {documents.length > 0 && (
           <div className="mt-5 space-y-2">
             {documents.map((doc, index) => (
               <div key={doc.fileKey} className="flex items-center gap-3 rounded-lg border border-emerald-100 bg-emerald-50/40 p-3">
@@ -393,7 +413,7 @@ export default function DocumentUploadPanel({
               </div>
             ))}
           </div>
-        )}
+        )} */}
 
         {items.length > 0 && (
           <div className="mt-4 space-y-2">

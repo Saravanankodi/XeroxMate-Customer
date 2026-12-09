@@ -20,13 +20,18 @@ import {
 import {
   canCustomerCancelOrder,
   type OrderApi,
-  type OrderDocument,
   type OrderDocumentApi,
   type OrderDocumentDocument,
+  type OrderDocumentPrintingSnapshot,
   type OrderStatus,
   type PaymentMethod,
   type PaymentStatus,
 } from "@/server/order/order-types";
+import { isPrintingError } from "@/server/printing/errors";
+import {
+  calculateDocumentPrinting,
+  type DocumentPrintingSnapshot,
+} from "@/server/printing/print-estimator";
 import { getShopById } from "@/server/shop/shop-repository";
 import { assertObjectKeyOwnedByUser, verifyUploadedObject } from "@/server/storage/storage-service";
 import type { PrintShopApi } from "@/types/shop";
@@ -107,6 +112,73 @@ function calculateDocumentPrintCost(
     quantity,
     printCost: roundMoney(perPage * pages * quantity),
   };
+}
+
+function toOrderPrintingSnapshot(
+  snapshot: DocumentPrintingSnapshot
+): OrderDocumentPrintingSnapshot {
+  const { selection, calculation, pricing } = snapshot;
+  return {
+    analysisId: snapshot.analysisId,
+    pricingVersion: pricing.version,
+    priceId: pricing.priceId,
+    totalPages: snapshot.totalPages,
+    pagesPerSide: selection.pagesPerSide,
+    sides: selection.sides,
+    paperSize: selection.paperSize,
+    orientation: selection.orientation,
+    copies: selection.copies,
+    wastagePercent: calculation.wastagePercent,
+    wastageSheets: calculation.wastageSheets,
+    sheetsPerCopy: calculation.sheetsPerCopy,
+    totalSheets: calculation.totalSheets,
+    billableSheets: calculation.billableSheets,
+    pricePerSheet: pricing.pricePerSheet,
+    paperCost: calculation.totalPaperCost,
+    currency: "INR",
+    detectedPaperSizes: snapshot.detectedPaperSizes,
+    hasMixedSizes: snapshot.hasMixedSizes,
+  };
+}
+
+type DocumentCost = {
+  doc: CreateOrderRequest["documents"][number];
+  pages: number;
+  printCost: number;
+  printing: OrderDocumentPrintingSnapshot | null;
+};
+
+async function calculateDocumentCost(params: {
+  uid: string;
+  doc: CreateOrderRequest["documents"][number];
+  shop: PrintShopApi;
+}): Promise<DocumentCost> {
+  const { uid, doc, shop } = params;
+
+  if (!doc.printing) {
+    const legacy = calculateDocumentPrintCost(doc, shop);
+    return { doc, pages: legacy.pages, printCost: legacy.printCost, printing: null };
+  }
+
+  try {
+    const snapshot = await calculateDocumentPrinting({
+      uid,
+      fileKey: doc.fileKey,
+      selection: doc.printing,
+    });
+
+    return {
+      doc,
+      pages: snapshot.totalPages,
+      printCost: snapshot.calculation.totalPaperCost,
+      printing: toOrderPrintingSnapshot(snapshot),
+    };
+  } catch (error) {
+    if (isPrintingError(error)) {
+      throw new OrderServiceError(error.code, error.message, error.status);
+    }
+    throw error;
+  }
 }
 
 function getPaymentPolicy(paymentMethod: PaymentMethod, totalAmount: number): {
@@ -231,10 +303,9 @@ export async function createOrderForCustomer(params: {
 
   await verifyOrderDocuments(uid, input);
 
-  const documentCosts = input.documents.map((doc) => ({
-    doc,
-    ...calculateDocumentPrintCost(doc, shop),
-  }));
+  const documentCosts = await Promise.all(
+    input.documents.map((doc) => calculateDocumentCost({ uid, doc, shop }))
+  );
 
   const printingCost = roundMoney(documentCosts.reduce((sum, item) => sum + item.printCost, 0));
   const deliveryFee = input.fulfillmentMode === "delivery" ? roundMoney(shop.pricing.deliveryFee) : 0;
@@ -304,7 +375,7 @@ export async function createOrderForCustomer(params: {
     updatedAt: serverTimestamp(),
   };
 
-  const documents = documentCosts.map(({ doc, printCost, pages }) => ({
+  const documents = documentCosts.map(({ doc, printCost, pages, printing }) => ({
     id: randomUUID(),
     data: {
       orderId,
@@ -316,6 +387,7 @@ export async function createOrderForCustomer(params: {
       pageCount: pages,
       settings: doc.settings,
       printCost,
+      printing,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     } satisfies Omit<OrderDocumentDocument, "createdAt" | "updatedAt"> & {

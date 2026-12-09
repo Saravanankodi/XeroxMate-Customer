@@ -1,10 +1,17 @@
 import { FileText, Store, Tag } from "lucide-react";
 
+type SummaryDocument = {
+  fileName: string;
+  pageCount: number;
+  copies: number;
+};
+
 type PaymentSummaryProps = {
   shopName: string;
   shopAddress?: string;
   fileName: string;
   pageCount: number;
+  documents?: SummaryDocument[];
   printingCost: number;
   deliveryFee: number;
   wrapperFee: number;
@@ -26,6 +33,7 @@ export default function PaymentSummary({
   shopName,
   fileName,
   pageCount,
+  documents,
   printingCost,
   deliveryFee,
   wrapperFee,
@@ -42,12 +50,14 @@ export default function PaymentSummary({
   const subtotal =
     baseCharge + deliveryFee + wrapperFee + platformFee;
   const total = Math.max(0, subtotal - subsidy);
+  const files = documents && documents.length > 0 ? documents : null;
+  const fileCount = files ? files.length : 1;
 
   const details = [
     { label: "Shop Node", value: shopName },
     {
       label: "Documents",
-      value: `1 File(S) · ${pageCount} Pages`,
+      value: `${fileCount} File(S) · ${pageCount} Pages`,
     },
     {
       label: "Fulfillment Mode",
@@ -96,24 +106,54 @@ export default function PaymentSummary({
           </span>
         </div>
 
-        <div className="flex flex-col gap-4 rounded-lg bg-white p-2 sm:p-4 shadow-sm sm:flex-row sm:items-start">
-          <div className="hidden sm:flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#1E3A8A] text-[#90A8FF]">
-            <FileText size={18} strokeWidth={1.8} />
-          </div>
+        <div className="flex flex-col gap-2">
+          {files ? (
+            files.map((doc, index) => (
+              <div
+                key={`${doc.fileName}-${index}`}
+                className="flex items-start gap-3 rounded-lg bg-white p-2 shadow-sm sm:p-3"
+              >
+                <div className="hidden sm:flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#1E3A8A] text-[#90A8FF]">
+                  <FileText size={16} strokeWidth={1.8} />
+                </div>
 
-          <div className="min-w-0 flex-1">
-            <p className="break-all font-heading text-sm font-semibold leading-5 text-[#131B2E]">
-              {fileName}
-            </p>
-            <p className="mt-1 text-xs leading-4 text-[#444651]">
-              {pageCount} printed pages · {copyCount}{" "}
-              {copyCount === 1 ? "copy" : "copies"} · {printMode}
+                <div className="min-w-0 flex-1">
+                  <p className="break-all font-heading text-sm font-semibold leading-5 text-[#131B2E]">
+                    {index + 1}. {doc.fileName}
+                  </p>
+                  <p className="mt-1 text-xs leading-4 text-[#444651]">
+                    {doc.pageCount} printed pages · {doc.copies}{" "}
+                    {doc.copies === 1 ? "set" : "sets"}
+                  </p>
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="flex flex-col gap-4 rounded-lg bg-white p-2 shadow-sm sm:flex-row sm:items-start sm:p-4">
+              <div className="hidden sm:flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#1E3A8A] text-[#90A8FF]">
+                <FileText size={18} strokeWidth={1.8} />
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <p className="break-all font-heading text-sm font-semibold leading-5 text-[#131B2E]">
+                  {fileName}
+                </p>
+                <p className="mt-1 text-xs leading-4 text-[#444651]">
+                  {pageCount} printed pages · {copyCount}{" "}
+                  {copyCount === 1 ? "copy" : "copies"} · {printMode}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between rounded-lg bg-white px-3 py-2 shadow-sm">
+            <span className="text-xs font-medium text-[#444651]">
+              Total print cost
+            </span>
+            <p className="shrink-0 font-body text-lg font-bold leading-5.5 text-[#00236F]">
+              {formatINR(printingCost)}
             </p>
           </div>
-
-          <p className="shrink-0 font-body text-lg font-bold leading-5.5 text-[#00236F]">
-            {formatINR(printingCost)}
-          </p>
         </div>
       </div>
 

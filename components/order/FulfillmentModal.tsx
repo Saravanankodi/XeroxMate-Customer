@@ -19,6 +19,7 @@ type FulfillmentModalProps = {
   fileName: string;
   pageCount: number;
   quantity?: number;
+  printingCost?: number;
   wrapperDefault?: boolean;
   onClose: () => void;
   onConfirm: (details: {
@@ -34,6 +35,7 @@ export default function FulfillmentModal({
   fileName,
   pageCount,
   quantity = 1,
+  printingCost,
   wrapperDefault = false,
   onClose,
   onConfirm,
@@ -92,7 +94,7 @@ export default function FulfillmentModal({
 
   if (!open) return null;
 
-  const printCost = shop.printCost * pageCount * quantity;
+  const printCost = printingCost ?? shop.printCost * pageCount * quantity;
   const deliveryFee = fulfillment === "delivery" ? shop.pricing.deliveryFee : 0;
   const wrapperFee = wrapper ? WRAPPER_FEE : 0;
   const total = printCost + deliveryFee + wrapperFee;

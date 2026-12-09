@@ -2,7 +2,13 @@ import { NextResponse } from "next/server";
 
 import { getSessionUser } from "@/server/auth/session";
 import { uploadCompleteRequestSchema } from "@/server/order/order-validation";
-import { verifyUploadedObject } from "@/server/storage/storage-service";
+import { detectPageCount } from "@/server/storage/page-count";
+import {
+  getUploadedObjectBytes,
+  verifyUploadedObject,
+} from "@/server/storage/storage-service";
+
+const MAX_PAGE_COUNT_PARSE_BYTES = 60 * 1024 * 1024;
 
 export async function POST(request: Request) {
   const user = await getSessionUser();
@@ -34,11 +40,27 @@ export async function POST(request: Request) {
       fileSize: parsed.data.fileSize,
     });
 
+    let pageCount = parsed.data.pageCount ?? null;
+    if (!pageCount) {
+      if (verified.fileSize <= MAX_PAGE_COUNT_PARSE_BYTES) {
+        try {
+          const bytes = await getUploadedObjectBytes({
+            uid: user.uid,
+            fileKey: verified.fileKey,
+          });
+          pageCount = await detectPageCount(verified.fileType, bytes);
+        } catch (error) {
+          console.error("Unable to detect uploaded page count", error);
+        }
+      }
+      pageCount = pageCount ?? 1;
+    }
+
     return NextResponse.json({
       ok: true,
       document: {
         ...verified,
-        pageCount: parsed.data.pageCount ?? null,
+        pageCount,
         verifiedAt: new Date().toISOString(),
       },
     });

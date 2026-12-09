@@ -12,6 +12,13 @@ import {
   type OrderDocumentApi,
   type OrderStatus,
 } from "@/server/order/order-types";
+import type {
+  DetectedPaperSize,
+  Orientation,
+  PagesPerSide,
+  PaperSize,
+  PrintSides,
+} from "@/server/printing/types";
 
 const ORDER_IDEMPOTENCY_COLLECTION = "orderIdempotency";
 
@@ -87,6 +94,37 @@ function toOrderApi(id: string, data: OrderDocData): OrderApi {
   };
 }
 
+function toPrintingSnapshot(value: unknown): OrderDocumentApi["printing"] {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Record<string, unknown>;
+  const pagesPerSide = asNumber(data.pagesPerSide, 1);
+  if (![1, 2, 4, 8].includes(pagesPerSide)) return null;
+
+  return {
+    analysisId: asString(data.analysisId),
+    pricingVersion: asString(data.pricingVersion),
+    priceId: asString(data.priceId),
+    totalPages: asNumber(data.totalPages, 0),
+    pagesPerSide: pagesPerSide as PagesPerSide,
+    sides: (asString(data.sides) === "double" ? "double" : "single") as PrintSides,
+    paperSize: asString(data.paperSize) as PaperSize,
+    orientation: (asString(data.orientation) === "landscape"
+      ? "landscape"
+      : "portrait") as Orientation,
+    copies: asNumber(data.copies, 1),
+    wastagePercent: asNumber(data.wastagePercent, 0),
+    wastageSheets: asNumber(data.wastageSheets, 0),
+    sheetsPerCopy: asNumber(data.sheetsPerCopy, 0),
+    totalSheets: asNumber(data.totalSheets, 0),
+    billableSheets: asNumber(data.billableSheets, 0),
+    pricePerSheet: asNumber(data.pricePerSheet, 0),
+    paperCost: asNumber(data.paperCost, 0),
+    currency: "INR",
+    detectedPaperSizes: asStringArray(data.detectedPaperSizes) as DetectedPaperSize[],
+    hasMixedSizes: data.hasMixedSizes === true,
+  };
+}
+
 function toOrderDocumentApi(id: string, data: OrderDocData): OrderDocumentApi {
   return {
     id,
@@ -110,6 +148,7 @@ function toOrderDocumentApi(id: string, data: OrderDocData): OrderDocumentApi {
       instructions: "",
     },
     printCost: asNumber(data.printCost, 0),
+    printing: toPrintingSnapshot(data.printing),
     createdAt: asIsoDate(data.createdAt),
     updatedAt: asIsoDate(data.updatedAt),
   };
