@@ -118,8 +118,7 @@ export default function PaymentPage() {
               fileSize: doc.fileSize,
               pageCount: doc.pageCount,
               settings: doc.settings ?? DEFAULT_PRINT_SETTINGS,
-              printing:
-                doc.printing && doc.paperPreview ? doc.printing : undefined,
+              printing: doc.printing ?? undefined,
             })),
             idempotencyKey,
           }),

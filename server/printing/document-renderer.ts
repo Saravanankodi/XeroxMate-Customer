@@ -1,20 +1,14 @@
 import "server-only";
 
-import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
-import { promisify } from "node:util";
+import { extname } from "node:path";
 
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import sharp from "sharp";
 
 import type { AllowedUploadMimeType } from "@/server/order/order-validation";
-import { PrintingError } from "@/server/printing/errors";
+import { PrintingError, isPrintingError } from "@/server/printing/errors";
 import { getPaperDimensionsPt } from "@/server/printing/paper-size";
 import type { CanonicalRenderSource } from "@/server/printing/types";
-
-const execFileAsync = promisify(execFile);
 
 const OFFICE_TYPES = new Set<AllowedUploadMimeType>([
   "application/msword",
@@ -128,8 +122,8 @@ export async function renderToCanonicalPdf(params: {
   }
 
   if (OFFICE_TYPES.has(fileType)) {
-    const pdfBytes = await renderOfficeWithLibreOffice({ fileType, fileName, bytes });
-    return { pdfBytes, source: "libreoffice", renderer: "libreoffice" };
+    const pdfBytes = await convertViaRemoteService({ fileType, fileName, bytes });
+    return { pdfBytes, source: "libreoffice", renderer: "office-converter" };
   }
 
   if (IMAGE_TYPES.has(fileType)) {
@@ -148,110 +142,84 @@ export async function renderToCanonicalPdf(params: {
   );
 }
 
-const LO_PROFILE_DIR = join(tmpdir(), "xeroxmate-libreoffice-profile");
+const CONVERTER_TIMEOUT_MS = Math.max(
+  5_000,
+  Number.parseInt(process.env.OFFICE_CONVERTER_TIMEOUT_MS ?? "60000", 10) || 60000
+);
 
 /**
- * LibreOffice is not safe to run concurrently against the same user profile.
- * Serialize conversions so a single warm profile can be reused (much faster
- * than initializing a fresh profile per document).
+ * Convert an Office document to PDF using the self-hosted LibreOffice service.
+ * Running LibreOffice in-process is not possible on Vercel serverless, so the
+ * conversion is delegated to a separately deployed container over HTTP.
  */
-let officeQueue: Promise<unknown> = Promise.resolve();
-
-function runOfficeConversion<T>(task: () => Promise<T>): Promise<T> {
-  const previous = officeQueue;
-  let release!: () => void;
-  officeQueue = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return previous
-    .catch(() => undefined)
-    .then(task)
-    .finally(() => release());
-}
-
-async function renderOfficeWithLibreOffice(params: {
+async function convertViaRemoteService(params: {
   fileType: AllowedUploadMimeType;
   fileName: string;
   bytes: Uint8Array;
 }): Promise<Uint8Array> {
-  const bin =
-    process.env.LIBREOFFICE_BIN?.trim() ||
-    (process.platform === "win32" ? "soffice.exe" : "soffice");
-  const timeoutMs = Math.max(
-    5_000,
-    Number.parseInt(process.env.LIBREOFFICE_TIMEOUT_MS ?? "60000", 10) || 60000
-  );
+  const baseUrl = process.env.OFFICE_CONVERTER_URL?.trim();
+  if (!baseUrl) {
+    throw new PrintingError(
+      "LIBREOFFICE_UNAVAILABLE",
+      "Office document conversion is not configured on this server."
+    );
+  }
 
-  const workDir = await mkdtemp(join(tmpdir(), "xeroxmate-print-"));
-  const outDir = join(workDir, "out");
-  const ext = EXTENSION_BY_TYPE[params.fileType] ?? extname(params.fileName) ?? ".bin";
+  const token = process.env.OFFICE_CONVERTER_TOKEN?.trim();
+  const ext = EXTENSION_BY_TYPE[params.fileType] ?? ".bin";
+  const fileName = extname(params.fileName) ? params.fileName : `${params.fileName}${ext}`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), CONVERTER_TIMEOUT_MS);
 
   try {
-    await mkdir(outDir, { recursive: true });
-    await mkdir(LO_PROFILE_DIR, { recursive: true });
+    const response = await fetch(`${baseUrl.replace(/\/$/, "")}/convert`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-File-Type": params.fileType,
+        "X-File-Name": fileName,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: Buffer.from(params.bytes),
+      signal: controller.signal,
+    });
 
-    const inputPath = join(workDir, `input${ext}`);
-    await writeFile(inputPath, params.bytes);
-
-    const profileUrl = `file:///${LO_PROFILE_DIR.replace(/\\/g, "/")}`;
-
-    try {
-      await runOfficeConversion(() =>
-        execFileAsync(
-          bin,
-          [
-            "--headless",
-            "--invisible",
-            "--norestore",
-            "--nodefault",
-            "--nologo",
-            "--nolockcheck",
-            `-env:UserInstallation=${profileUrl}`,
-            "--convert-to",
-            "pdf",
-            "--outdir",
-            outDir,
-            inputPath,
-          ],
-          { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }
-        )
-      );
-    } catch (error) {
-      const err = error as NodeJS.ErrnoException & { killed?: boolean; signal?: string };
-      if (err.code === "ENOENT") {
-        throw new PrintingError(
-          "LIBREOFFICE_UNAVAILABLE",
-          "Office document conversion is unavailable because LibreOffice is not installed on the server.",
-          { cause: error }
-        );
-      }
-      if (err.killed || err.signal === "SIGTERM") {
-        throw new PrintingError(
-          "CONVERSION_TIMEOUT",
-          "The document took too long to convert. Please try a smaller or simpler file.",
-          { cause: error }
-        );
-      }
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
       throw new PrintingError(
         "CONVERSION_FAILED",
-        "The document could not be converted to PDF.",
+        detail.trim() || "The document could not be converted to PDF."
+      );
+    }
+
+    const pdfBytes = new Uint8Array(await response.arrayBuffer());
+    if (!startsWith(pdfBytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) {
+      throw new PrintingError(
+        "CONVERSION_FAILED",
+        "The document conversion produced no valid PDF output."
+      );
+    }
+
+    return pdfBytes;
+  } catch (error) {
+    if (isPrintingError(error)) throw error;
+
+    if (controller.signal.aborted) {
+      throw new PrintingError(
+        "CONVERSION_TIMEOUT",
+        "The document took too long to convert. Please try a smaller or simpler file.",
         { cause: error }
       );
     }
 
-    const entries = await readdir(outDir);
-    const pdfName = entries.find((name) => name.toLowerCase().endsWith(".pdf"));
-    if (!pdfName) {
-      throw new PrintingError(
-        "CONVERSION_FAILED",
-        "The document conversion produced no printable output."
-      );
-    }
-
-    const output = await readFile(join(outDir, pdfName));
-    return new Uint8Array(output);
+    throw new PrintingError(
+      "LIBREOFFICE_UNAVAILABLE",
+      "Office document conversion is temporarily unavailable. Please try again.",
+      { cause: error }
+    );
   } finally {
-    await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+    clearTimeout(timeout);
   }
 }
 

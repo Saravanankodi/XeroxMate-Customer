@@ -90,17 +90,23 @@ export type PaperCalculation = {
   totalPaperCost: number;
 };
 
-export type PaperPriceRecord = {
-  id: string;
-  paperSize: PaperSize;
-  gsm: number;
-  paperType: string;
-  pricePerSheet: number;
-  currency: "INR";
-  isActive: boolean;
+export type ServiceVariant = "binding" | "finishing";
+
+export type ServiceLine = {
+  /** Selected service label (e.g. "Spiral binding", "Document lamination"). */
+  label: string;
+  /** Service category resolved from the shop pricing catalogue. */
+  variant: ServiceVariant;
+  /** Price id (shop pricingAndServices document id) captured on the estimate. */
+  priceId: string;
   /** Pricing version label captured on historical orders. */
   version: string;
-  effectiveFrom: string | null;
+  /** Unit price in INR rupees (flat per copy). */
+  price: number;
+  /** Copies the service applies to. */
+  quantity: number;
+  /** Total service amount in INR rupees (price × quantity). */
+  amount: number;
 };
 
 export type PrintEstimate = {
@@ -110,11 +116,14 @@ export type PrintEstimate = {
   pricing: {
     priceId: string;
     version: string;
-    gsm: number;
-    paperType: string;
+    name: string;
     pricePerSheet: number;
     currency: "INR";
   };
+  /** Binding/finishing line items charged flat per copy. */
+  services: ServiceLine[];
+  /** Paper cost + services for this document. */
+  totalCost: number;
 };
 
 export const PRINTING_MAX_PAGES = 1000;

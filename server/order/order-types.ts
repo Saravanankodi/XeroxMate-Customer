@@ -1,11 +1,14 @@
 import type { Timestamp } from "firebase-admin/firestore";
 
 import type {
+  CanonicalRenderSource,
   DetectedPaperSize,
   Orientation,
+  PageAnalysis,
   PagesPerSide,
   PaperSize,
   PrintSides,
+  ServiceLine,
 } from "@/server/printing/types";
 
 /**
@@ -330,10 +333,27 @@ export type OrderDocumentPrintingSnapshot = {
   pricePerSheet: number;
   /** Total paper cost for this document in INR rupees at order time. */
   paperCost: number;
+  /** Binding/finishing line items charged at order time. */
+  services: ServiceLine[];
+  /** Paper cost + services for this document in INR rupees at order time. */
+  totalCost: number;
   currency: "INR";
   /** Detected source page sizes, for operator reference. */
   detectedPaperSizes: DetectedPaperSize[];
   hasMixedSizes: boolean;
+};
+
+/**
+ * Immutable snapshot of the rendered-document analysis captured on an order
+ * document so operator/shop views keep a stable page breakdown.
+ */
+export type OrderDocumentAnalysisSnapshot = {
+  pageCount: number;
+  pages: PageAnalysis[];
+  detectedPaperSizes: DetectedPaperSize[];
+  hasMixedSizes: boolean;
+  source: CanonicalRenderSource;
+  renderer: string;
 };
 
 export type OrderDocumentDocument = {
@@ -357,6 +377,8 @@ export type OrderDocumentDocument = {
   printCost: number;
   /** Paper-based printing snapshot when the customer chose paper pricing. */
   printing: OrderDocumentPrintingSnapshot | null;
+  /** Rendered-document analysis snapshot (page breakdown, detected sizes). */
+  analysis: OrderDocumentAnalysisSnapshot | null;
   createdAt: FirestoreDateField;
   updatedAt: FirestoreDateField;
 };

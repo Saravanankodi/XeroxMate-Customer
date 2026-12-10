@@ -27,18 +27,14 @@ import {
   type UploadedDocumentDraft,
   updateDocumentAnalysis,
   updateDocumentPageCount,
-  updateDocumentPrinting,
   updateDocumentSettings,
   useOrderDraft,
 } from "@/lib/order-draft";
 import {
   LAYOUT_OPTIONS,
   PAPER_OPTIONS,
-  buildPrintingSelection,
   formatPaperSize,
-  selectionsEqual,
 } from "@/lib/printing-options";
-import type { PrintEstimate } from "@/server/printing/types";
 
 type SelectFieldProps = {
   label: string;
@@ -85,7 +81,6 @@ export default function SpecificationsPage() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState<PendingUploadItem[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const [calculateNonce, setCalculateNonce] = useState(0);
   const documents = draft.documents;
   const activeDocument =
     documents.find((doc) => doc.fileKey === activeKey) ?? documents[0] ?? null;
@@ -93,16 +88,8 @@ export default function SpecificationsPage() {
   const hasVerifiedAnalysis = Boolean(activeDocument?.analysis);
   const totalSize = documents.reduce((sum, doc) => sum + doc.fileSize, 0);
   const analysisInFlight = useRef<Set<string>>(new Set());
-  const calculateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const documentKeys = documents.map((doc) => doc.fileKey).join("|");
-  const calculationSignature = documents
-    .map((doc) =>
-      doc.analysis
-        ? `${doc.fileKey}:${doc.analysis.id}:${doc.settings ? JSON.stringify(doc.settings) : ""}`
-        : doc.fileKey
-    )
-    .join("|");
 
   useEffect(() => {
     for (const doc of documents) {
@@ -149,72 +136,6 @@ export default function SpecificationsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentKeys]);
 
-  useEffect(() => {
-    if (calculateTimer.current) {
-      clearTimeout(calculateTimer.current);
-      calculateTimer.current = null;
-    }
-
-    const pending = documents.filter((doc) => {
-      if (!doc.analysis || !doc.settings) return false;
-      if (!doc.printing) return true;
-      const selection = buildPrintingSelection(doc, doc.settings);
-      if (!selectionsEqual(doc.printing, selection)) return true;
-      return !doc.paperPreview && !doc.printingError;
-    });
-    if (pending.length === 0) return;
-
-    calculateTimer.current = setTimeout(() => {
-      for (const doc of pending) {
-        const settingsForDoc = doc.settings ?? DEFAULT_PRINT_SETTINGS;
-        const selection = buildPrintingSelection(doc, settingsForDoc);
-        if (!selection) continue;
-
-        void (async () => {
-          try {
-            const response = await fetch("/api/printing/calculate", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(selection),
-            });
-            const payload = (await response.json().catch(() => null)) as
-              | (PrintEstimate & { error?: string })
-              | null;
-
-            if (!response.ok || !payload) {
-              updateDocumentPrinting(doc.fileKey, {
-                selection,
-                preview: null,
-                error: payload?.error ?? "Paper pricing is unavailable for this document.",
-              });
-              return;
-            }
-
-            updateDocumentPrinting(doc.fileKey, {
-              selection,
-              preview: payload,
-              error: null,
-            });
-          } catch {
-            updateDocumentPrinting(doc.fileKey, {
-              selection,
-              preview: null,
-              error: "Unable to calculate the paper price for this document.",
-            });
-          }
-        })();
-      }
-    }, 450);
-
-    return () => {
-      if (calculateTimer.current) {
-        clearTimeout(calculateTimer.current);
-        calculateTimer.current = null;
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [calculationSignature, calculateNonce]);
-
   function updateSetting<K extends keyof PrintSettings>(key: K, value: PrintSettings[K]) {
     if (!activeDocument) return;
     updateDocumentSettings(activeDocument.fileKey, { ...settings, [key]: value });
@@ -229,15 +150,6 @@ export default function SpecificationsPage() {
   function handleDocumentRemoved(fileKey: string) {
     removeOrderDocument(fileKey);
     if (activeKey === fileKey) setActiveKey(null);
-  }
-
-  function retryDocumentPrinting(fileKey: string) {
-    const doc = documents.find((item) => item.fileKey === fileKey);
-    if (!doc) return;
-    const selection =
-      doc.printing ?? buildPrintingSelection(doc, doc.settings ?? DEFAULT_PRINT_SETTINGS);
-    updateDocumentPrinting(fileKey, { selection, preview: null, error: null });
-    setCalculateNonce((value) => value + 1);
   }
 
   function continueToStore() {
@@ -326,8 +238,8 @@ export default function SpecificationsPage() {
 
                 {documents.map((doc) => {
                   const isActive = activeDocument?.fileKey === doc.fileKey;
-                  const isConfigured = Boolean(doc.paperPreview);
-                  const hasError = Boolean(doc.analysisError || doc.printingError);
+                  const isConfigured = Boolean(doc.analysis);
+                  const hasError = Boolean(doc.analysisError);
                   return (
                     <div
                       key={doc.fileKey}
@@ -499,50 +411,9 @@ export default function SpecificationsPage() {
                         <span className="font-semibold text-amber-600">mixed sizes</span>
                       )}
                     </div>
-
-                    {activeDocument.paperPreview ? (
-                      <div className="space-y-0.5 text-slate-600">
-                        <p>
-                          {activeDocument.paperPreview.calculation.printedSidesPerCopy} printed side(s)
-                          {" "}→ {activeDocument.paperPreview.calculation.sheetsPerCopy} sheet(s) per copy
-                          × {activeDocument.paperPreview.calculation.copies} ={" "}
-                          <span className="font-semibold text-slate-800">
-                            {activeDocument.paperPreview.calculation.billableSheets} sheet(s)
-                          </span>
-                        </p>
-                        <p>
-                          {activeDocument.paperPreview.selection.paperSize} paper ·{" "}
-                          ₹{activeDocument.paperPreview.pricing.pricePerSheet.toFixed(2)} / sheet ·{" "}
-                          <span className="font-semibold text-slate-800">
-                            ₹{activeDocument.paperPreview.calculation.totalPaperCost.toFixed(2)}
-                          </span>{" "}
-                          paper cost
-                        </p>
-                        <p className="text-[10px] text-slate-400">
-                          Pricing version {activeDocument.paperPreview.pricing.version}
-                        </p>
-                      </div>
-                    ) : activeDocument.printingError ? (
-                      <div className="space-y-1.5">
-                        <p className="flex items-start gap-1.5 text-amber-700">
-                          <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-                          {activeDocument.printingError} Standard per-page pricing will be used
-                          for this file.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => retryDocumentPrinting(activeDocument.fileKey)}
-                          className="rounded border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-700 transition hover:bg-amber-50"
-                        >
-                          Retry paper pricing
-                        </button>
-                      </div>
-                    ) : (
-                      <p className="flex items-center gap-1.5 text-slate-500">
-                        <LoaderCircle size={12} className="animate-spin" />
-                        Calculating paper and sheet cost…
-                      </p>
-                    )}
+                    <p className="text-[11px] text-slate-400">
+                      Pricing is calculated after you choose a print shop.
+                    </p>
                   </div>
                 ) : activeDocument.analysisError ? (
                   <p className="flex items-start gap-1.5 text-amber-700">

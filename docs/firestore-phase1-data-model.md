@@ -65,6 +65,11 @@ Purpose: in-app notifications.
 
 Purpose: shop listing, availability, contact info, and server-trusted pricing.
 
+Pricing itself lives in the `shops/{shopId}/pricingAndServices` subcollection (see
+`docs/firestore-phase3-shops.md`). The `pricing.*` fields below are legacy
+display values derived from that subcollection; real order pricing reads
+`pricingAndServices` directly.
+
 | Field | Type | Notes |
 |---|---|---|
 | `name` | string | Public shop name. |
@@ -77,8 +82,8 @@ Purpose: shop listing, availability, contact info, and server-trusted pricing.
 | `rating` | number | 0-5 average rating. |
 | `reviewCount` | number | Rating count. |
 | `openingHours` | string | Display hours. |
-| `pricing.basePrintCostPerPage` | number | INR/page base cost. |
-| `pricing.colorSurchargePerPage` | number | INR/page color surcharge. |
+| `pricing.basePrintCostPerPage` | number | INR/page base cost (derived from A4 B/W paper). |
+| `pricing.colorSurchargePerPage` | number | INR/page color surcharge (derived). |
 | `pricing.duplexSurchargePerPage` | number | INR/page duplex surcharge/discount. |
 | `pricing.deliveryFee` | number | INR delivery fee. |
 | `pricing.minimumOrderAmount` | number | INR minimum. |
@@ -86,6 +91,32 @@ Purpose: shop listing, availability, contact info, and server-trusted pricing.
 | `notes` | string | Optional operator-facing/customer note. |
 | `createdAt` | Timestamp | Server-set. |
 | `updatedAt` | Timestamp | Server-set. |
+
+#### `shops/{shopId}/pricingAndServices/{doc}` (shopkeeper-managed)
+
+Paper and service price entries: `{ isActive, itemId, name, price, serviceType,
+variant, updatedAt }` where `variant` is `bw`/`color` for paper or
+`binding`/`finishing` for services. See `docs/firestore-phase3-shops.md` for the
+full shape and pricing rules.
+
+#### `customer/{uid}/analysisCache/{analysisId}` (ephemeral)
+
+Temporary per-customer document analysis used to price a document before an order
+exists. Server-only (Admin SDK); not readable by clients.
+
+| Field | Type | Notes |
+|---|---|---|
+| `fileKey` / `fileName` / `fileType` / `fileSize` | misc | Verified upload identity. |
+| `contentHash` | string | SHA-256 of stored bytes. |
+| `pageCount` | number | Detected pages. |
+| `pages` | array | Per-page size/orientation. |
+| `detectedPaperSizes` | string[] | Distinct detected sizes. |
+| `hasMixedSizes` | boolean | Mixed size flag. |
+| `source` | string | `pdf` \| `libreoffice` \| `image` \| `text`. |
+| `renderer` | string | Renderer identifier. |
+| `schemaVersion` | number | Analysis schema version. |
+| `createdAt` | string | ISO timestamp. |
+| `expireAt` | Timestamp | Firestore TTL field (default 24h). |
 
 ### `orders/{orderId}`
 
@@ -144,7 +175,9 @@ Purpose: verified file metadata and print configuration per document.
 | `fileSize` | number | Verified bytes. |
 | `pageCount` | number \| null | Known page count when available. |
 | `settings` | object | Print settings snapshot. |
-| `printCost` | number | INR server-calculated document cost. |
+| `printCost` | number | INR server-calculated document cost (paper + services). |
+| `printing` | object \| null | Paper pricing snapshot at order time (`selection`, `calculation`, `pricing`, `services`, `totalCost`). |
+| `analysis` | object \| null | Rendered-document analysis snapshot (`pageCount`, `pages`, detected sizes, `source`, `renderer`). |
 | `createdAt` | Timestamp | Server-set. |
 | `updatedAt` | Timestamp | Server-set. |
 

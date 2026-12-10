@@ -20,6 +20,7 @@ import {
 import {
   canCustomerCancelOrder,
   type OrderApi,
+  type OrderDocumentAnalysisSnapshot,
   type OrderDocumentApi,
   type OrderDocumentDocument,
   type OrderDocumentPrintingSnapshot,
@@ -135,9 +136,24 @@ function toOrderPrintingSnapshot(
     billableSheets: calculation.billableSheets,
     pricePerSheet: pricing.pricePerSheet,
     paperCost: calculation.totalPaperCost,
+    services: snapshot.services,
+    totalCost: snapshot.totalCost,
     currency: "INR",
     detectedPaperSizes: snapshot.detectedPaperSizes,
     hasMixedSizes: snapshot.hasMixedSizes,
+  };
+}
+
+function toOrderAnalysisSnapshot(
+  snapshot: DocumentPrintingSnapshot
+): OrderDocumentAnalysisSnapshot {
+  return {
+    pageCount: snapshot.totalPages,
+    pages: snapshot.pages,
+    detectedPaperSizes: snapshot.detectedPaperSizes,
+    hasMixedSizes: snapshot.hasMixedSizes,
+    source: snapshot.source,
+    renderer: snapshot.renderer,
   };
 }
 
@@ -146,6 +162,7 @@ type DocumentCost = {
   pages: number;
   printCost: number;
   printing: OrderDocumentPrintingSnapshot | null;
+  analysis: OrderDocumentAnalysisSnapshot | null;
 };
 
 async function calculateDocumentCost(params: {
@@ -157,21 +174,35 @@ async function calculateDocumentCost(params: {
 
   if (!doc.printing) {
     const legacy = calculateDocumentPrintCost(doc, shop);
-    return { doc, pages: legacy.pages, printCost: legacy.printCost, printing: null };
+    return {
+      doc,
+      pages: legacy.pages,
+      printCost: legacy.printCost,
+      printing: null,
+      analysis: null,
+    };
   }
 
   try {
     const snapshot = await calculateDocumentPrinting({
       uid,
       fileKey: doc.fileKey,
+      fileName: doc.fileName,
+      fileType: doc.fileType,
+      fileSize: doc.fileSize,
+      shopId: shop.id,
+      color: doc.settings.color,
+      binding: doc.settings.binding,
+      finishing: doc.settings.finishing,
       selection: doc.printing,
     });
 
     return {
       doc,
       pages: snapshot.totalPages,
-      printCost: snapshot.calculation.totalPaperCost,
+      printCost: snapshot.totalCost,
       printing: toOrderPrintingSnapshot(snapshot),
+      analysis: toOrderAnalysisSnapshot(snapshot),
     };
   } catch (error) {
     if (isPrintingError(error)) {
@@ -375,7 +406,7 @@ export async function createOrderForCustomer(params: {
     updatedAt: serverTimestamp(),
   };
 
-  const documents = documentCosts.map(({ doc, printCost, pages, printing }) => ({
+  const documents = documentCosts.map(({ doc, printCost, pages, printing, analysis }) => ({
     id: randomUUID(),
     data: {
       orderId,
@@ -388,6 +419,7 @@ export async function createOrderForCustomer(params: {
       settings: doc.settings,
       printCost,
       printing,
+      analysis,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     } satisfies Omit<OrderDocumentDocument, "createdAt" | "updatedAt"> & {

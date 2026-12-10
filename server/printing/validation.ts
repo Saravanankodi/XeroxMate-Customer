@@ -31,6 +31,23 @@ export const printingSelectionSchema = z.object({
 
 export type PrintingSelectionInput = z.infer<typeof printingSelectionSchema>;
 
-export const calculatePrintRequestSchema = printingSelectionSchema;
+export const calculatePrintRequestSchema = z.object({
+  shopId: z.string().trim().min(1).max(128),
+  selection: printingSelectionSchema,
+  /** Colour label from print settings (e.g. "Black & White" / "Colour"). */
+  color: z.string().trim().max(80).default("Black & White"),
+  /** Selected binding label (e.g. "Spiral binding"). */
+  binding: z.string().trim().max(80).default("No binding"),
+  /** Selected finishing label (e.g. "Document lamination"). */
+  finishing: z.string().trim().max(80).default("No extra service"),
+  /**
+   * Uploaded file metadata so the analysis can be regenerated if its cache entry
+   * has expired. Fully validated again when the file is actually re-analyzed.
+   */
+  fileKey: z.string().trim().min(1).max(1024),
+  fileName: z.string().trim().min(1).max(255),
+  fileType: z.string().trim().min(1).max(200),
+  fileSize: z.number().int().positive(),
+});
 
 export type CalculatePrintRequest = z.infer<typeof calculatePrintRequestSchema>;

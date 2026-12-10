@@ -26,6 +26,11 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
         allow create, delete: if false;
       }
+
+      // Ephemeral document-analysis cache: server-only (Admin SDK bypasses rules).
+      match /analysisCache/{analysisId} {
+        allow read, write: if false;
+      }
     }
 
     // Shops are managed server-side (Admin SDK). Public/authenticated client reads are optional;

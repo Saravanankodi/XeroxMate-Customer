@@ -17,9 +17,24 @@ Top-level `shops/{shopId}` (example fields used):
 - `verificationStatus`: `"approved"`
 - `createdAt`, `updatedAt`
 
-Subcollections (read when present):
-- `shops/{shopId}/pricing/{doc}` - pricing details (base per-page / service pricing)
-- `shops/{shopId}/service/{doc}` or `shops/{shopId}/services/{doc}` - service pricing/details
+Subcollection (read when present):
+- `shops/{shopId}/pricingAndServices/{doc}` - the shop's paper and service catalogue.
+
+Each document is one price entry:
+- Paper: `{ isActive, itemId: "a4" | "a3" | "a5" | "letter" | "legal", name, price, serviceType, variant: "bw" | "color", updatedAt }`
+- Binding: `{ isActive, itemId, name, price, serviceType, variant: "binding", updatedAt }`
+- Finishing: `{ isActive, itemId, name, price, serviceType, variant: "finishing", updatedAt }`
+
+`price` may be a number or numeric string. Only `isActive` entries with a valid
+non-negative price are used. Inactive entries are never charged. See
+`server/shop/pricing-repository.ts`.
+
+## Pricing model
+- Paper price is per sheet, chosen by paper size + colour mode (`bw`/`color`).
+- Binding and finishing are flat charges per copy (the `unit` field is ignored).
+- A selection of "No binding"/"No extra service" costs 0.
+- Final prices are always re-resolved server-side from the selected shop at order
+  creation; client-submitted prices are never trusted.
 
 ## Active-shop rule (server)
 A shop is listed when:
@@ -29,8 +44,11 @@ A shop is listed when:
 ## Normalized API fields (returned by `/api/shops`)
 Includes: `id`, `name`, `address`, `locality`, `contactPhone`, `isActive/open`, `fulfillment`, `openingHours`, `printCost`, `pricing{basePrintCostPerPage,colorSurchargePerPage,duplexSurchargePerPage,deliveryFee,minimumOrderAmount,currency}`, `rating/reviewCount`, timestamps.
 
+The legacy `pricing` fields are **derived** from `pricingAndServices` (A4 B/W as the
+base per-page rate, colour difference as the surcharge) so existing UI keeps working.
+Real order pricing always uses `pricingAndServices` directly.
+
 ## Notes / follow-ups
 - `distance` is not in shop docs yet; API returns `"Nearby"` placeholder.
-- Pricing key names in `pricing`/`service` subcollections can vary; repository picks common per-page keys and falls back safely. If your exact key names differ, align `server/shop/shop-repository.ts` key candidates.
 - Firestore rules added in Phase 1 allow public reads only when `resource.data.isActive == true`; server routes use Admin SDK (rules bypassed). If you later switch to client reads, update rules to match `profilStatus/verificationStatus` (or add `isActive`).
 - `data/store-types.ts` still contains old sample data but is no longer imported by runtime order flow. Remove after full migration confidence.

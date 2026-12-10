@@ -13,11 +13,14 @@ import {
   type OrderStatus,
 } from "@/server/order/order-types";
 import type {
+  CanonicalRenderSource,
   DetectedPaperSize,
   Orientation,
+  PageAnalysis,
   PagesPerSide,
   PaperSize,
   PrintSides,
+  ServiceLine,
 } from "@/server/printing/types";
 
 const ORDER_IDEMPOTENCY_COLLECTION = "orderIdempotency";
@@ -94,6 +97,40 @@ function toOrderApi(id: string, data: OrderDocData): OrderApi {
   };
 }
 
+function toServiceLines(value: unknown): ServiceLine[] {
+  if (!Array.isArray(value)) return [];
+  const lines: ServiceLine[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const line = entry as Record<string, unknown>;
+    const variant = asString(line.variant);
+    if (variant !== "binding" && variant !== "finishing") continue;
+    lines.push({
+      label: asString(line.label),
+      variant,
+      priceId: asString(line.priceId),
+      version: asString(line.version),
+      price: asNumber(line.price, 0),
+      quantity: asNumber(line.quantity, 0),
+      amount: asNumber(line.amount, 0),
+    });
+  }
+  return lines;
+}
+
+function toAnalysisSnapshot(value: unknown): OrderDocumentApi["analysis"] {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Record<string, unknown>;
+  return {
+    pageCount: asNumber(data.pageCount, 0),
+    pages: Array.isArray(data.pages) ? (data.pages as PageAnalysis[]) : [],
+    detectedPaperSizes: asStringArray(data.detectedPaperSizes) as DetectedPaperSize[],
+    hasMixedSizes: data.hasMixedSizes === true,
+    source: (asString(data.source) || "pdf") as CanonicalRenderSource,
+    renderer: asString(data.renderer),
+  };
+}
+
 function toPrintingSnapshot(value: unknown): OrderDocumentApi["printing"] {
   if (!value || typeof value !== "object") return null;
   const data = value as Record<string, unknown>;
@@ -119,6 +156,8 @@ function toPrintingSnapshot(value: unknown): OrderDocumentApi["printing"] {
     billableSheets: asNumber(data.billableSheets, 0),
     pricePerSheet: asNumber(data.pricePerSheet, 0),
     paperCost: asNumber(data.paperCost, 0),
+    services: toServiceLines(data.services),
+    totalCost: asNumber(data.totalCost, 0),
     currency: "INR",
     detectedPaperSizes: asStringArray(data.detectedPaperSizes) as DetectedPaperSize[],
     hasMixedSizes: data.hasMixedSizes === true,
@@ -149,6 +188,7 @@ function toOrderDocumentApi(id: string, data: OrderDocData): OrderDocumentApi {
     },
     printCost: asNumber(data.printCost, 0),
     printing: toPrintingSnapshot(data.printing),
+    analysis: toAnalysisSnapshot(data.analysis),
     createdAt: asIsoDate(data.createdAt),
     updatedAt: asIsoDate(data.updatedAt),
   };

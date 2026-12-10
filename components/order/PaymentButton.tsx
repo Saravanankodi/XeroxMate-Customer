@@ -71,9 +71,12 @@ export default function PaymentButton({
 }: PaymentButtonProps) {
   const [status, setStatus] = useState<"idle" | "loading" | "processing" | "success" | "error">("idle");
   const statusRef = useRef(status);
-  statusRef.current = status;
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [razorpayLoaded, setRazorpayLoaded] = useState(false);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
 
   useEffect(() => {
     const script = document.createElement("script");

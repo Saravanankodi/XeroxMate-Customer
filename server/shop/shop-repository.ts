@@ -4,12 +4,14 @@ import { Timestamp } from "firebase-admin/firestore";
 
 import { SHOPS_COLLECTION } from "@/server/order/order-types";
 import { getAdminDb } from "@/server/firebase/admin";
+import {
+  findPaperPriceEntry,
+  getShopPricingConfig,
+  type ShopPricingConfig,
+} from "@/server/shop/pricing-repository";
 import type { PrintShopApi, ShopPricing } from "@/types/shop";
 
 type ShopDocumentData = Record<string, unknown>;
-
-const PRICING_SUBCOLLECTION = "pricing";
-const SERVICE_SUBCOLLECTIONS = ["service", "services"] as const;
 
 function asString(value: unknown) {
   return typeof value === "string" ? value : "";
@@ -104,65 +106,28 @@ function isShopActive(data: ShopDocumentData) {
   return false;
 }
 
-function deriveBasePrintCost(pricingDocs: ShopDocumentData[], serviceDocs: ShopDocumentData[]) {
-  const candidates = [...pricingDocs, ...serviceDocs];
-
-  const preferredKeys = [
-    "basePrintCostPerPage",
-    "blackAndWhiteSingleSide",
-    "bwSingleSide",
-    "bwSingle",
-    "singleSidePrice",
-    "singleSide",
-    "pricePerPage",
-    "printCostPerPage",
-    "price",
-    "amount",
-  ];
-
-  for (const doc of candidates) {
-    for (const key of preferredKeys) {
-      if (key in doc) {
-        const value = asNumber(doc[key], Number.NaN);
-        if (Number.isFinite(value) && value > 0) return value;
-      }
-    }
-  }
-
-  // Nested pricing map support.
-  for (const doc of candidates) {
-    const pricing = getMap(doc, "pricing");
-    for (const key of preferredKeys) {
-      if (key in pricing) {
-        const value = asNumber(pricing[key], Number.NaN);
-        if (Number.isFinite(value) && value > 0) return value;
-      }
-    }
-  }
-
-  return 1.5;
-}
-
 function derivePricing(
   data: ShopDocumentData,
-  pricingDocs: ShopDocumentData[],
-  serviceDocs: ShopDocumentData[]
+  config: ShopPricingConfig
 ): ShopPricing {
   const fulfillment = getMap(data, "fulfillment");
   const topPricing = getMap(data, "pricing");
-  const pricingDoc = pricingDocs[0] ?? {};
-  const serviceDoc = serviceDocs[0] ?? {};
+
+  // Derive the legacy per-page display pricing from the shop's paper catalogue.
+  const a4Bw = findPaperPriceEntry(config, { paperSize: "A4", colorMode: "bw" });
+  const a4Color = findPaperPriceEntry(config, { paperSize: "A4", colorMode: "color" });
+  const firstPaperPrice = config.paper[0]?.price;
 
   const basePrintCostPerPage =
-    asNumber(topPricing.basePrintCostPerPage, Number.NaN) ||
-    asNumber(pricingDoc.basePrintCostPerPage, Number.NaN) ||
-    asNumber(pricingDoc.pricePerPage, Number.NaN) ||
-    asNumber(pricingDoc.printCostPerPage, Number.NaN) ||
-    asNumber(serviceDoc.basePrintCostPerPage, Number.NaN) ||
-    deriveBasePrintCost(pricingDocs, serviceDocs);
+    a4Bw?.price ??
+    (Number.isFinite(firstPaperPrice) ? firstPaperPrice : undefined) ??
+    asNumber(topPricing.basePrintCostPerPage, Number.NaN);
+
+  const colorSurcharge =
+    a4Bw && a4Color ? Math.max(0, a4Color.price - a4Bw.price) : 0;
 
   const deliveryFee = asNumber(
-    fulfillment.deliveryFee ?? topPricing.deliveryFee ?? pricingDoc.deliveryFee ?? serviceDoc.deliveryFee,
+    fulfillment.deliveryFee ?? topPricing.deliveryFee,
     0
   );
 
@@ -171,56 +136,28 @@ function derivePricing(
       Number.isFinite(basePrintCostPerPage) && basePrintCostPerPage > 0
         ? basePrintCostPerPage
         : 1.5,
-    colorSurchargePerPage: asNumber(
-      topPricing.colorSurchargePerPage ?? pricingDoc.colorSurchargePerPage ?? serviceDoc.colorSurchargePerPage,
-      0
-    ),
-    duplexSurchargePerPage: asNumber(
-      topPricing.duplexSurchargePerPage ?? pricingDoc.duplexSurchargePerPage ?? serviceDoc.duplexSurchargePerPage,
-      0
-    ),
+    colorSurchargePerPage: colorSurcharge,
+    duplexSurchargePerPage: 0,
     deliveryFee,
     minimumOrderAmount: asNumber(
-      topPricing.minimumOrderAmount ?? pricingDoc.minimumOrderAmount ?? serviceDoc.minimumOrderAmount,
+      fulfillment.minimumOrderAmount ?? topPricing.minimumOrderAmount,
       0
     ),
     currency: "INR",
   };
 }
 
-async function getSubcollectionDocs(shopId: string, collectionName: string) {
-  const db = getAdminDb();
-  const snapshot = await db
-    .collection(SHOPS_COLLECTION)
-    .doc(shopId)
-    .collection(collectionName)
-    .get();
-  return snapshot.docs.map((doc) => ({ id: doc.id, ...(doc.data() as ShopDocumentData) }));
-}
-
-async function getShopPricingAndServiceDocs(shopId: string) {
-  const [pricingDocs, serviceDocsA, serviceDocsB] = await Promise.all([
-    getSubcollectionDocs(shopId, PRICING_SUBCOLLECTION),
-    getSubcollectionDocs(shopId, SERVICE_SUBCOLLECTIONS[0]),
-    getSubcollectionDocs(shopId, SERVICE_SUBCOLLECTIONS[1]),
-  ]);
-
-  const serviceDocs = serviceDocsA.length > 0 ? serviceDocsA : serviceDocsB;
-  return { pricingDocs, serviceDocs };
-}
-
 function toShop(
   id: string,
   data: ShopDocumentData,
-  pricingDocs: ShopDocumentData[],
-  serviceDocs: ShopDocumentData[]
+  config: ShopPricingConfig
 ): PrintShopApi {
   const shopInfo = getMap(data, "shopInfo");
   const fulfillment = getMap(data, "fulfillment");
   const openingHours = getMap(data, "openingHours");
   const { address, locality } = formatAddress(data);
 
-  const pricing = derivePricing(data, pricingDocs, serviceDocs);
+  const pricing = derivePricing(data, config);
   const supportsPickup = asBoolean(fulfillment.pickup);
   const supportsDelivery = asBoolean(fulfillment.delivery);
 
@@ -256,8 +193,8 @@ function toShop(
 }
 
 async function loadShop(shopId: string, data: ShopDocumentData): Promise<PrintShopApi> {
-  const { pricingDocs, serviceDocs } = await getShopPricingAndServiceDocs(shopId);
-  return toShop(shopId, data, pricingDocs, serviceDocs);
+  const config = await getShopPricingConfig(shopId);
+  return toShop(shopId, data, config);
 }
 
 export async function listActiveShops(): Promise<PrintShopApi[]> {

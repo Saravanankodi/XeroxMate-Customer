@@ -14,9 +14,15 @@ import {
   isRenderableMimeType,
   renderToCanonicalPdf,
 } from "@/server/printing/document-renderer";
-import { PrintingError } from "@/server/printing/errors";
+import { PrintingError, isPrintingError } from "@/server/printing/errors";
 import { calculatePaperSheets } from "@/server/printing/paper-calculator";
-import { getActivePaperPrice } from "@/server/printing/paper-pricing";
+import {
+  getShopPricingConfig,
+  resolvePaperPrice,
+  resolveServicePrice,
+  type PaperColorMode,
+  type ServiceVariant,
+} from "@/server/shop/pricing-repository";
 import { analyzePdf } from "@/server/printing/pdf-analyzer";
 import {
   type DocumentAnalysis,
@@ -24,6 +30,7 @@ import {
   type PaperCalculation,
   type PrintEstimate,
   type PrintingSelection,
+  type ServiceLine,
   toAnalysisSummary,
 } from "@/server/printing/types";
 import {
@@ -118,14 +125,97 @@ export async function analyzeUpload(
   return toAnalysisSummary(analysis);
 }
 
-export type CalculatePrintParams = {
-  uid: string;
-  selection: PrintingSelection;
+function colorModeFromString(color: string): PaperColorMode {
+  const normalized = color.trim().toLowerCase();
+  return normalized.includes("color") || normalized.includes("colour") ? "color" : "bw";
+}
+
+function roundMoney(amount: number): number {
+  return Math.round((amount + Number.EPSILON) * 100) / 100;
+}
+
+function buildServiceLines(params: {
+  config: Awaited<ReturnType<typeof getShopPricingConfig>>;
+  copies: number;
+  binding: string;
+  finishing: string;
+}): ServiceLine[] {
+  const lines: ServiceLine[] = [];
+
+  const add = (variant: ServiceVariant, label: string) => {
+    const resolved = resolveServicePrice(params.config, variant, label);
+    if (!resolved) return;
+    lines.push({
+      label,
+      variant,
+      priceId: resolved.priceId,
+      version: resolved.version,
+      price: resolved.price,
+      quantity: params.copies,
+      amount: roundMoney(resolved.price * params.copies),
+    });
+  };
+
+  add("binding", params.binding);
+  add("finishing", params.finishing);
+  return lines;
+}
+
+function servicesTotal(services: ServiceLine[]): number {
+  return roundMoney(services.reduce((sum, line) => sum + line.amount, 0));
+}
+
+export type PrintPricingOptions = {
+  shopId: string;
+  /** Display colour label from settings ("Black & White" / "Colour"). */
+  color: string;
+  /** Selected binding label, e.g. "Spiral binding". */
+  binding: string;
+  /** Selected finishing label, e.g. "Document lamination". */
+  finishing: string;
 };
 
+/**
+ * Load a user's analysis, transparently regenerating it from the stored upload
+ * if the temporary cache entry has expired or been cleared.
+ */
+async function loadAnalysisForCalculation(params: AnalyzeUploadParams & {
+  analysisId: string;
+}): Promise<DocumentAnalysis> {
+  return getDocumentAnalysisForUser(params.analysisId, params.uid).catch(async (error) => {
+    if (isPrintingError(error) && error.code === "ANALYSIS_NOT_FOUND") {
+      await analyzeUpload({
+        uid: params.uid,
+        fileKey: params.fileKey,
+        fileName: params.fileName,
+        fileType: params.fileType,
+        fileSize: params.fileSize,
+      });
+      return getDocumentAnalysisForUser(params.analysisId, params.uid);
+    }
+    throw error;
+  });
+}
+
+export type CalculatePrintParams = PrintPricingOptions &
+  AnalyzeUploadParams & {
+    selection: PrintingSelection;
+  };
+
 export async function calculatePrint(params: CalculatePrintParams): Promise<PrintEstimate> {
-  const analysis = await getDocumentAnalysisForUser(params.selection.analysisId, params.uid);
-  const price = await getActivePaperPrice(params.selection.paperSize);
+  const analysis = await loadAnalysisForCalculation({
+    uid: params.uid,
+    fileKey: params.fileKey,
+    fileName: params.fileName,
+    fileType: params.fileType,
+    fileSize: params.fileSize,
+    analysisId: params.selection.analysisId,
+  });
+  const config = await getShopPricingConfig(params.shopId);
+  const paperPrice = resolvePaperPrice(config, {
+    paperSize: params.selection.paperSize,
+    colorMode: colorModeFromString(params.color),
+  });
 
   if (analysis.pageCount < 1) {
     throw new PrintingError("EMPTY_DOCUMENT", "The document has no printable pages.");
@@ -137,7 +227,14 @@ export async function calculatePrint(params: CalculatePrintParams): Promise<Prin
     sides: params.selection.sides,
     copies: params.selection.copies,
     wastagePercent: params.selection.wastagePercent,
-    pricePerSheet: price.pricePerSheet,
+    pricePerSheet: paperPrice.pricePerSheet,
+  });
+
+  const services = buildServiceLines({
+    config,
+    copies: params.selection.copies,
+    binding: params.binding,
+    finishing: params.finishing,
   });
 
   return {
@@ -145,13 +242,14 @@ export async function calculatePrint(params: CalculatePrintParams): Promise<Prin
     selection: params.selection,
     calculation,
     pricing: {
-      priceId: price.id,
-      version: price.version,
-      gsm: price.gsm,
-      paperType: price.paperType,
-      pricePerSheet: price.pricePerSheet,
+      priceId: paperPrice.priceId,
+      version: paperPrice.version,
+      name: paperPrice.name,
+      pricePerSheet: paperPrice.pricePerSheet,
       currency: "INR",
     },
+    services,
+    totalCost: roundMoney(calculation.totalPaperCost + servicesTotal(services)),
   };
 }
 
@@ -161,22 +259,36 @@ export type DocumentPrintingSnapshot = {
   pages: DocumentAnalysis["pages"];
   detectedPaperSizes: DocumentAnalysis["detectedPaperSizes"];
   hasMixedSizes: boolean;
+  source: DocumentAnalysis["source"];
+  renderer: string;
   selection: PrintingSelection;
   calculation: PaperCalculation;
   pricing: PrintEstimate["pricing"];
+  services: ServiceLine[];
+  totalCost: number;
 };
 
 /**
  * Server-authoritative calculation used when creating orders. Ensures the
  * analysis belongs to the caller, matches the uploaded document, and prices come
- * from the current paper-pricing configuration.
+ * from the selected shop's pricingAndServices configuration.
  */
 export async function calculateDocumentPrinting(params: {
   uid: string;
   fileKey: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
   selection: PrintingSelection;
-}): Promise<DocumentPrintingSnapshot> {
-  const analysis = await getDocumentAnalysisForUser(params.selection.analysisId, params.uid);
+} & PrintPricingOptions): Promise<DocumentPrintingSnapshot> {
+  const analysis = await loadAnalysisForCalculation({
+    uid: params.uid,
+    fileKey: params.fileKey,
+    fileName: params.fileName,
+    fileType: params.fileType,
+    fileSize: params.fileSize,
+    analysisId: params.selection.analysisId,
+  });
 
   if (analysis.fileKey !== params.fileKey) {
     throw new PrintingError(
@@ -185,14 +297,26 @@ export async function calculateDocumentPrinting(params: {
     );
   }
 
-  const price = await getActivePaperPrice(params.selection.paperSize);
+  const config = await getShopPricingConfig(params.shopId);
+  const paperPrice = resolvePaperPrice(config, {
+    paperSize: params.selection.paperSize,
+    colorMode: colorModeFromString(params.color),
+  });
+
   const calculation = calculatePaperSheets({
     totalPages: analysis.pageCount,
     pagesPerSide: params.selection.pagesPerSide,
     sides: params.selection.sides,
     copies: params.selection.copies,
     wastagePercent: params.selection.wastagePercent,
-    pricePerSheet: price.pricePerSheet,
+    pricePerSheet: paperPrice.pricePerSheet,
+  });
+
+  const services = buildServiceLines({
+    config,
+    copies: params.selection.copies,
+    binding: params.binding,
+    finishing: params.finishing,
   });
 
   return {
@@ -201,15 +325,18 @@ export async function calculateDocumentPrinting(params: {
     pages: analysis.pages,
     detectedPaperSizes: analysis.detectedPaperSizes,
     hasMixedSizes: analysis.hasMixedSizes,
+    source: analysis.source,
+    renderer: analysis.renderer,
     selection: params.selection,
     calculation,
     pricing: {
-      priceId: price.id,
-      version: price.version,
-      gsm: price.gsm,
-      paperType: price.paperType,
-      pricePerSheet: price.pricePerSheet,
+      priceId: paperPrice.priceId,
+      version: paperPrice.version,
+      name: paperPrice.name,
+      pricePerSheet: paperPrice.pricePerSheet,
       currency: "INR",
     },
+    services,
+    totalCost: roundMoney(calculation.totalPaperCost + servicesTotal(services)),
   };
 }

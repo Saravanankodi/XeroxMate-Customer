@@ -2,7 +2,10 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 
+import { Timestamp } from "firebase-admin/firestore";
+
 import { getAdminDb } from "@/server/firebase/admin";
+import { CUSTOMER_COLLECTION } from "@/server/order/order-types";
 import { PrintingError } from "@/server/printing/errors";
 import type {
   CanonicalRenderSource,
@@ -11,9 +14,20 @@ import type {
   PageAnalysis,
 } from "@/server/printing/types";
 
-export const DOCUMENT_ANALYSES_COLLECTION = "documentAnalyses";
+/**
+ * Analyses are an ephemeral, per-customer cache used to verify page counts and
+ * price documents before an order exists. They are NOT a permanent collection:
+ * documents carry an `expireAt` for Firestore TTL and the final analysis is
+ * snapshotted onto `orders/{orderId}/documents` at order creation.
+ */
+export const ANALYSIS_CACHE_SUBCOLLECTION = "analysisCache";
 
 const SCHEMA_VERSION = 1;
+
+const ANALYSIS_CACHE_TTL_MS = Math.max(
+  60_000,
+  Number.parseInt(process.env.ANALYSIS_CACHE_TTL_MS ?? "86400000", 10) || 86_400_000
+);
 
 type AnalysisData = Record<string, unknown>;
 
@@ -25,6 +39,20 @@ function analysisDocId(uid: string, contentHash: string, fileKey: string): strin
   const safeUid = uid.replace(/[^A-Za-z0-9_-]/g, "");
   const safeHash = contentHash.replace(/[^a-zA-Z0-9]/g, "");
   return `${safeUid}_${safeHash}_${keyFingerprint(fileKey)}`;
+}
+
+function cacheDoc(uid: string, analysisId: string) {
+  return getAdminDb()
+    .collection(CUSTOMER_COLLECTION)
+    .doc(uid)
+    .collection(ANALYSIS_CACHE_SUBCOLLECTION)
+    .doc(analysisId);
+}
+
+function isExpired(data: AnalysisData): boolean {
+  const expireAt = data.expireAt;
+  if (!(expireAt instanceof Timestamp)) return false;
+  return expireAt.toMillis() <= Date.now();
 }
 
 function asString(value: unknown): string {
@@ -77,9 +105,10 @@ function toAnalysis(id: string, data: AnalysisData): DocumentAnalysis {
 }
 
 export async function saveDocumentAnalysis(analysis: DocumentAnalysis): Promise<void> {
-  const ref = getAdminDb()
-    .collection(DOCUMENT_ANALYSES_COLLECTION)
-    .doc(analysisDocId(analysis.uid, analysis.contentHash, analysis.fileKey));
+  const ref = cacheDoc(
+    analysis.uid,
+    analysisDocId(analysis.uid, analysis.contentHash, analysis.fileKey)
+  );
 
   await ref.set({
     uid: analysis.uid,
@@ -96,6 +125,7 @@ export async function saveDocumentAnalysis(analysis: DocumentAnalysis): Promise<
     renderer: analysis.renderer,
     schemaVersion: analysis.schemaVersion,
     createdAt: analysis.createdAt,
+    expireAt: Timestamp.fromMillis(Date.now() + ANALYSIS_CACHE_TTL_MS),
   });
 }
 
@@ -104,13 +134,13 @@ export async function findDocumentAnalysisByHash(
   contentHash: string,
   fileKey: string
 ): Promise<DocumentAnalysis | null> {
-  const snapshot = await getAdminDb()
-    .collection(DOCUMENT_ANALYSES_COLLECTION)
-    .doc(analysisDocId(uid, contentHash, fileKey))
-    .get();
+  const snapshot = await cacheDoc(uid, analysisDocId(uid, contentHash, fileKey)).get();
 
   if (!snapshot.exists) return null;
-  const analysis = toAnalysis(snapshot.id, (snapshot.data() ?? {}) as AnalysisData);
+  const data = (snapshot.data() ?? {}) as AnalysisData;
+  if (isExpired(data)) return null;
+
+  const analysis = toAnalysis(snapshot.id, data);
   return analysis.uid === uid ? analysis : null;
 }
 
@@ -118,10 +148,7 @@ export async function getDocumentAnalysisForUser(
   analysisId: string,
   uid: string
 ): Promise<DocumentAnalysis> {
-  const snapshot = await getAdminDb()
-    .collection(DOCUMENT_ANALYSES_COLLECTION)
-    .doc(analysisId)
-    .get();
+  const snapshot = await cacheDoc(uid, analysisId).get();
 
   if (!snapshot.exists) {
     throw new PrintingError(
@@ -130,11 +157,12 @@ export async function getDocumentAnalysisForUser(
     );
   }
 
-  const analysis = toAnalysis(snapshot.id, (snapshot.data() ?? {}) as AnalysisData);
-  if (analysis.uid !== uid) {
+  const data = (snapshot.data() ?? {}) as AnalysisData;
+  const analysis = toAnalysis(snapshot.id, data);
+  if (isExpired(data) || analysis.uid !== uid) {
     throw new PrintingError(
-      "ANALYSIS_FORBIDDEN",
-      "You do not have access to this document analysis."
+      "ANALYSIS_NOT_FOUND",
+      "The document analysis has expired. Please re-upload the file."
     );
   }
 

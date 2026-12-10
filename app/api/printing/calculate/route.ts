@@ -4,6 +4,10 @@ import { getSessionUser } from "@/server/auth/session";
 import { isPrintingError } from "@/server/printing/errors";
 import { calculatePrint } from "@/server/printing/print-estimator";
 import { calculatePrintRequestSchema } from "@/server/printing/validation";
+import { getShopForCustomer } from "@/server/shop/shop-service";
+
+// May regenerate an expired document analysis (incl. Office conversion).
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   const user = await getSessionUser();
@@ -27,7 +31,15 @@ export async function POST(request: Request) {
   }
 
   try {
-    const estimate = await calculatePrint({ uid: user.uid, selection: parsed.data });
+    const shop = await getShopForCustomer(parsed.data.shopId);
+    if (!shop) {
+      return NextResponse.json(
+        { error: "This print shop is not available for orders.", code: "SHOP_UNAVAILABLE" },
+        { status: 409 }
+      );
+    }
+
+    const estimate = await calculatePrint({ uid: user.uid, ...parsed.data });
     return NextResponse.json(estimate);
   } catch (error) {
     if (isPrintingError(error)) {

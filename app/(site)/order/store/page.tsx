@@ -9,7 +9,9 @@ import StoreSearch from "@/components/order/StoreSearch";
 import StoreCard from "@/components/order/StoreCard";
 import OrderSummary from "@/components/order/OrderSummary";
 import FulfillmentModal from "@/components/order/FulfillmentModal";
-import { useOrderDraft } from "@/lib/order-draft";
+import { useOrderDraft, DEFAULT_PRINT_SETTINGS, updateDocumentPrinting } from "@/lib/order-draft";
+import { buildPrintingSelection } from "@/lib/printing-options";
+import type { PrintEstimate } from "@/server/printing/types";
 import type { FulfillmentMode, PrintShopApi } from "@/types/shop";
 
 const WRAPPER_FEE = 5;
@@ -44,6 +46,7 @@ export default function StoreSelectionPage() {
   const [manualShopId, setManualShopId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [pricingNotice, setPricingNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -130,23 +133,136 @@ export default function StoreSelectionPage() {
     );
   }, [search, shops]);
 
+  const pricingSignature = selectedShop
+    ? `${selectedShop.id}|${draft.documents
+        .map(
+          (doc) =>
+            `${doc.fileKey}:${doc.analysis?.id ?? "none"}:${
+              doc.settings ? JSON.stringify(doc.settings) : ""
+            }`
+        )
+        .join("|")}`
+    : "";
+
+  useEffect(() => {
+    if (!selectedShop) return;
+    const shop = selectedShop;
+    const documentsToPrice = draft.documents.filter((doc) => doc.analysis && doc.settings);
+    if (documentsToPrice.length === 0) return;
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void (async () => {
+        if (!cancelled) setPricingNotice(null);
+        for (const doc of documentsToPrice) {
+          if (cancelled) return;
+          const settingsForDoc = doc.settings ?? DEFAULT_PRINT_SETTINGS;
+          const selection = buildPrintingSelection(doc, settingsForDoc);
+          if (!selection) continue;
+
+          try {
+            const response = await fetch("/api/printing/calculate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                shopId: shop.id,
+                selection,
+                color: settingsForDoc.color,
+                binding: settingsForDoc.binding,
+                finishing: settingsForDoc.finishing,
+                fileKey: doc.fileKey,
+                fileName: doc.fileName,
+                fileType: doc.fileType,
+                fileSize: doc.fileSize,
+              }),
+            });
+            const payload = (await response.json().catch(() => null)) as
+              | (PrintEstimate & { error?: string })
+              | null;
+
+            if (cancelled) return;
+
+            if (!response.ok || !payload || typeof payload.totalCost !== "number") {
+              updateDocumentPrinting(doc.fileKey, {
+                shopId: shop.id,
+                selection,
+                preview: null,
+                error: payload?.error ?? "Pricing is unavailable for this document.",
+              });
+            } else {
+              updateDocumentPrinting(doc.fileKey, {
+                shopId: shop.id,
+                selection,
+                preview: payload,
+                error: null,
+              });
+            }
+          } catch {
+            if (!cancelled) {
+              updateDocumentPrinting(doc.fileKey, {
+                shopId: shop.id,
+                selection,
+                preview: null,
+                error: "Unable to calculate pricing for this document.",
+              });
+            }
+          }
+        }
+      })();
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pricingSignature]);
+
   const estimatedPrintCost = useMemo(() => {
     if (!selectedShop) return 0;
     const { basePrintCostPerPage, colorSurchargePerPage, duplexSurchargePerPage } =
       selectedShop.pricing;
 
-    return draft.documents.reduce((sum, doc) => {
-      if (doc.printing && doc.paperPreview?.selection && doc.paperPreview.calculation) {
-        return sum + doc.paperPreview.calculation.totalPaperCost;
-      }
-      const pages = doc.pageCount ?? 0;
-      const quantity = doc.settings?.quantity ?? 1;
-      const color = isColorMode(doc.settings?.color) ? colorSurchargePerPage : 0;
-      const duplex = isDuplexMode(doc.settings?.sides) ? duplexSurchargePerPage : 0;
-      const perPage = Math.max(0, basePrintCostPerPage + color + duplex);
-      return sum + perPage * pages * quantity;
-    }, 0);
+    return roundMoney(
+      draft.documents.reduce((sum, doc) => {
+        if (doc.paperPreview && doc.pricedShopId === selectedShop.id) {
+          return sum + doc.paperPreview.totalCost;
+        }
+        // Fallback while a server price is pending, or when a document could not
+        // be analyzed (server then prices it with the shop's per-page rates).
+        const pages = doc.pageCount ?? 0;
+        const quantity = doc.settings?.quantity ?? 1;
+        const color = isColorMode(doc.settings?.color) ? colorSurchargePerPage : 0;
+        const duplex = isDuplexMode(doc.settings?.sides) ? duplexSurchargePerPage : 0;
+        const perPage = Math.max(0, basePrintCostPerPage + color + duplex);
+        return sum + perPage * pages * quantity;
+      }, 0)
+    );
   }, [selectedShop, draft.documents]);
+
+  const pricingReady = useMemo(() => {
+    if (!selectedShop) return false;
+    return draft.documents.every(
+      (doc) =>
+        !doc.analysis ||
+        (Boolean(doc.paperPreview) &&
+          doc.pricedShopId === selectedShop.id &&
+          !doc.printingError)
+    );
+  }, [selectedShop, draft.documents]);
+
+  function ensurePricingReady() {
+    if (pricingReady) {
+      setPricingNotice(null);
+      return true;
+    }
+    setPricingNotice(
+      draft.documents.some((doc) => doc.analysis && doc.printingError)
+        ? "We couldn't price one or more documents at this shop. Please pick another shop or try again."
+        : "Calculating pricing for the selected shop. Please wait a moment."
+    );
+    return false;
+  }
 
   function handleShopSelect(shop: PrintShopApi) {
     setManualShopId(shop.id);
@@ -158,6 +274,10 @@ export default function StoreSelectionPage() {
     wrapper: boolean;
   }) {
     if (!selectedShop) return;
+    if (!ensurePricingReady()) {
+      setModalOpen(false);
+      return;
+    }
 
     updateDraft({
       shopId: selectedShop.id,
@@ -196,6 +316,12 @@ export default function StoreSelectionPage() {
 
           <OrderStepper currentStep={3} />
         </section>
+
+        {pricingNotice && (
+          <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-700">
+            {pricingNotice}
+          </div>
+        )}
 
         <div className="grid items-start gap-5 lg:grid-cols-[1.2fr_0.8fr]">
           <section className="min-w-0">
@@ -306,7 +432,9 @@ export default function StoreSelectionPage() {
                 shop={selectedShop}
                 documents={draft.documents}
                 printingCost={estimatedPrintCost}
-                onContinue={() => setModalOpen(true)}
+                onContinue={() => {
+                  if (ensurePricingReady()) setModalOpen(true);
+                }}
                 onBack={() => router.push("/order")}
               />
             ) : (
@@ -366,7 +494,7 @@ export default function StoreSelectionPage() {
                 printingCost={estimatedPrintCost}
                 onContinue={() => {
                   setSummaryOpen(false);
-                  setModalOpen(true);
+                  if (ensurePricingReady()) setModalOpen(true);
                 }}
                 onBack={() => {
                   setSummaryOpen(false);

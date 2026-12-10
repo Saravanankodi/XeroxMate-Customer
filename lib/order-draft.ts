@@ -49,6 +49,8 @@ export type UploadedDocumentDraft = {
   printing?: PrintingSelection | null;
   /** Last server-calculated estimate (sheet count, paper cost, pricing version). */
   paperPreview?: PrintEstimate | null;
+  /** Shop the current paper preview/pricing was calculated against. */
+  pricedShopId?: string | null;
   /** Human-readable analysis error, if any. */
   analysisError?: string | null;
   /** Human-readable paper-pricing error, if any. */
@@ -173,6 +175,7 @@ function readStoredDraft(): OrderDraft {
           ...doc,
           printing: null,
           paperPreview: null,
+          pricedShopId: null,
           printingError: null,
         })),
       };
@@ -241,7 +244,16 @@ export function updateDocumentSettings(fileKey: string, settings: PrintSettings)
   const current = readStoredDraft();
   if (!current.documents.some((doc) => doc.fileKey === fileKey)) return;
   const documents = current.documents.map((doc) =>
-    doc.fileKey === fileKey ? { ...doc, settings } : doc
+    doc.fileKey === fileKey
+      ? {
+          ...doc,
+          settings,
+          printing: null,
+          paperPreview: null,
+          pricedShopId: null,
+          printingError: null,
+        }
+      : doc
   );
   updateOrderDraft({ documents, settings });
 }
@@ -296,6 +308,7 @@ export function updateDocumentPrinting(
     selection: PrintingSelection | null;
     preview: PrintEstimate | null;
     error: string | null;
+    shopId?: string | null;
   }
 ) {
   const current = readStoredDraft();
@@ -308,6 +321,7 @@ export function updateDocumentPrinting(
       ...doc,
       printing: update.selection,
       paperPreview: update.selection ? update.preview : null,
+      pricedShopId: update.selection ? (update.shopId ?? doc.pricedShopId ?? null) : null,
       printingError: update.error,
       pageCount,
     };
