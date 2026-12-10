@@ -259,9 +259,9 @@ export function updateDocumentSettings(fileKey: string, settings: PrintSettings)
 }
 
 /**
- * Override the detected page count for a single document. Auto-detection cannot
- * always be exact (e.g. Word files without page-break metadata), so customers
- * can correct the value that pricing is based on.
+ * Override the detected page count for a single document. PDFs are normally
+ * exact and images are one page, but this preserves a manual correction path for
+ * unusual files.
  */
 export function updateDocumentPageCount(fileKey: string, pageCount: number) {
   const current = readStoredDraft();

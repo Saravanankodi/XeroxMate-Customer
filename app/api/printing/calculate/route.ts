@@ -6,7 +6,7 @@ import { calculatePrint } from "@/server/printing/print-estimator";
 import { calculatePrintRequestSchema } from "@/server/printing/validation";
 import { getShopForCustomer } from "@/server/shop/shop-service";
 
-// May regenerate an expired document analysis (incl. Office conversion).
+// May regenerate an expired document analysis (image rendering + PDF analysis).
 export const maxDuration = 60;
 
 export async function POST(request: Request) {

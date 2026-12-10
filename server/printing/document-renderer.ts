@@ -1,40 +1,17 @@
 import "server-only";
 
-import { extname } from "node:path";
-
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
 
 import type { AllowedUploadMimeType } from "@/server/order/order-validation";
-import { PrintingError, isPrintingError } from "@/server/printing/errors";
-import { getPaperDimensionsPt } from "@/server/printing/paper-size";
+import { PrintingError } from "@/server/printing/errors";
 import type { CanonicalRenderSource } from "@/server/printing/types";
-
-const OFFICE_TYPES = new Set<AllowedUploadMimeType>([
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.ms-powerpoint",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-]);
 
 const IMAGE_TYPES = new Set<AllowedUploadMimeType>([
   "image/jpeg",
   "image/png",
   "image/webp",
 ]);
-
-const TEXT_TYPES = new Set<AllowedUploadMimeType>(["text/plain", "text/csv"]);
-
-const EXTENSION_BY_TYPE: Partial<Record<AllowedUploadMimeType, string>> = {
-  "application/msword": ".doc",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-  "application/vnd.ms-powerpoint": ".ppt",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
-  "application/vnd.ms-excel": ".xls",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
-};
 
 export type CanonicalDocument = {
   pdfBytes: Uint8Array;
@@ -49,14 +26,6 @@ function startsWith(bytes: Uint8Array, signature: number[], offset = 0): boolean
 
 function asciiAt(bytes: Uint8Array, offset: number, length: number): string {
   return Buffer.from(bytes.subarray(offset, offset + length)).toString("latin1");
-}
-
-function looksLikeText(bytes: Uint8Array): boolean {
-  const sample = bytes.subarray(0, Math.min(bytes.length, 8192));
-  for (const byte of sample) {
-    if (byte === 0) return false;
-  }
-  return true;
 }
 
 export function assertValidFileSignature(
@@ -82,24 +51,6 @@ export function assertValidFileSignature(
     case "image/webp":
       if (asciiAt(bytes, 0, 4) !== "RIFF" || asciiAt(bytes, 8, 4) !== "WEBP") throw fail();
       return;
-    case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-    case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
-    case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
-      // OOXML files are ZIP archives (PK\x03\x04).
-      if (!startsWith(bytes, [0x50, 0x4b, 0x03, 0x04]) && !startsWith(bytes, [0x50, 0x4b, 0x05, 0x06]) && !startsWith(bytes, [0x50, 0x4b, 0x07, 0x08])) {
-        throw fail();
-      }
-      return;
-    case "application/msword":
-    case "application/vnd.ms-powerpoint":
-    case "application/vnd.ms-excel":
-      // Legacy OLE compound documents.
-      if (!startsWith(bytes, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])) throw fail();
-      return;
-    case "text/plain":
-    case "text/csv":
-      if (!looksLikeText(bytes)) throw fail();
-      return;
     default:
       throw new PrintingError(
         "UNSUPPORTED_DOCUMENT_TYPE",
@@ -113,7 +64,7 @@ export async function renderToCanonicalPdf(params: {
   fileName: string;
   bytes: Uint8Array;
 }): Promise<CanonicalDocument> {
-  const { fileType, fileName, bytes } = params;
+  const { fileType, bytes } = params;
 
   assertValidFileSignature(fileType, bytes);
 
@@ -121,106 +72,15 @@ export async function renderToCanonicalPdf(params: {
     return { pdfBytes: bytes, source: "pdf", renderer: "passthrough" };
   }
 
-  if (OFFICE_TYPES.has(fileType)) {
-    const pdfBytes = await convertViaRemoteService({ fileType, fileName, bytes });
-    return { pdfBytes, source: "libreoffice", renderer: "office-converter" };
-  }
-
   if (IMAGE_TYPES.has(fileType)) {
     const pdfBytes = await renderImageToPdf(bytes);
     return { pdfBytes, source: "image", renderer: "sharp+pdf-lib" };
-  }
-
-  if (TEXT_TYPES.has(fileType)) {
-    const pdfBytes = await renderTextToPdf(bytes);
-    return { pdfBytes, source: "text", renderer: "pdf-lib" };
   }
 
   throw new PrintingError(
     "UNSUPPORTED_DOCUMENT_TYPE",
     "This file type is not supported for printing."
   );
-}
-
-const CONVERTER_TIMEOUT_MS = Math.max(
-  5_000,
-  Number.parseInt(process.env.OFFICE_CONVERTER_TIMEOUT_MS ?? "60000", 10) || 60000
-);
-
-/**
- * Convert an Office document to PDF using the self-hosted LibreOffice service.
- * Running LibreOffice in-process is not possible on Vercel serverless, so the
- * conversion is delegated to a separately deployed container over HTTP.
- */
-async function convertViaRemoteService(params: {
-  fileType: AllowedUploadMimeType;
-  fileName: string;
-  bytes: Uint8Array;
-}): Promise<Uint8Array> {
-  const baseUrl = process.env.OFFICE_CONVERTER_URL?.trim();
-  if (!baseUrl) {
-    throw new PrintingError(
-      "LIBREOFFICE_UNAVAILABLE",
-      "Office document conversion is not configured on this server."
-    );
-  }
-
-  const token = process.env.OFFICE_CONVERTER_TOKEN?.trim();
-  const ext = EXTENSION_BY_TYPE[params.fileType] ?? ".bin";
-  const fileName = extname(params.fileName) ? params.fileName : `${params.fileName}${ext}`;
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CONVERTER_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(`${baseUrl.replace(/\/$/, "")}/convert`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "X-File-Type": params.fileType,
-        "X-File-Name": fileName,
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: Buffer.from(params.bytes),
-      signal: controller.signal,
-    });
-
-    if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      throw new PrintingError(
-        "CONVERSION_FAILED",
-        detail.trim() || "The document could not be converted to PDF."
-      );
-    }
-
-    const pdfBytes = new Uint8Array(await response.arrayBuffer());
-    if (!startsWith(pdfBytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) {
-      throw new PrintingError(
-        "CONVERSION_FAILED",
-        "The document conversion produced no valid PDF output."
-      );
-    }
-
-    return pdfBytes;
-  } catch (error) {
-    if (isPrintingError(error)) throw error;
-
-    if (controller.signal.aborted) {
-      throw new PrintingError(
-        "CONVERSION_TIMEOUT",
-        "The document took too long to convert. Please try a smaller or simpler file.",
-        { cause: error }
-      );
-    }
-
-    throw new PrintingError(
-      "LIBREOFFICE_UNAVAILABLE",
-      "Office document conversion is temporarily unavailable. Please try again.",
-      { cause: error }
-    );
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 async function renderImageToPdf(bytes: Uint8Array): Promise<Uint8Array> {
@@ -263,79 +123,6 @@ async function renderImageToPdf(bytes: Uint8Array): Promise<Uint8Array> {
   return pdf.save();
 }
 
-const TEXT_FONT_SIZE = 10;
-const TEXT_LINE_HEIGHT = 12;
-const TEXT_MARGIN = 40;
-
-async function renderTextToPdf(bytes: Uint8Array): Promise<Uint8Array> {
-  const raw = new TextDecoder("utf-8", { fatal: false }).decode(bytes).replace(/^\uFEFF/, "");
-  const lines = raw.split(/\r\n|\r|\n/);
-  if (lines.length === 0 || raw.trim().length === 0) {
-    throw new PrintingError("EMPTY_DOCUMENT", "The document has no printable content.");
-  }
-
-  const page = getPaperDimensionsPt("A4", "portrait");
-  const usableWidth = page.widthPt - TEXT_MARGIN * 2;
-  const usableHeight = page.heightPt - TEXT_MARGIN * 2;
-  const charWidth = TEXT_FONT_SIZE * 0.6; // Courier is monospaced
-  const maxCharsPerLine = Math.max(10, Math.floor(usableWidth / charWidth));
-  const maxLinesPerPage = Math.max(1, Math.floor(usableHeight / TEXT_LINE_HEIGHT));
-
-  const wrapped: string[] = [];
-  for (const line of lines) {
-    const expanded = line.replace(/\t/g, "    ").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
-    if (expanded.length === 0) {
-      wrapped.push("");
-      continue;
-    }
-    for (let index = 0; index < expanded.length; index += maxCharsPerLine) {
-      wrapped.push(expanded.slice(index, index + maxCharsPerLine));
-    }
-  }
-
-  const pdf = await PDFDocument.create();
-  const font = await pdf.embedFont(StandardFonts.Courier);
-  const totalPages = Math.ceil(wrapped.length / maxLinesPerPage) || 1;
-
-  for (let pageIndex = 0; pageIndex < totalPages; pageIndex += 1) {
-    const pdfPage = pdf.addPage([page.widthPt, page.heightPt]);
-    const start = pageIndex * maxLinesPerPage;
-    const slice = wrapped.slice(start, start + maxLinesPerPage);
-    slice.forEach((line, lineIndex) => {
-      const y = page.heightPt - TEXT_MARGIN - (lineIndex + 1) * TEXT_LINE_HEIGHT;
-      pdfPage.drawText(sanitizeWinAnsi(line), {
-        x: TEXT_MARGIN,
-        y,
-        size: TEXT_FONT_SIZE,
-        font,
-        color: rgb(0, 0, 0),
-      });
-    });
-  }
-
-  return pdf.save();
-}
-
-/** Replace characters unsupported by the WinAnsi (Courier) encoding. */
-function sanitizeWinAnsi(value: string): string {
-  let result = "";
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    const printable = (code >= 32 && code <= 126) || (code >= 160 && code <= 255);
-    result += printable ? char : "?";
-  }
-  return result;
-}
-
-export function isOfficeMimeType(value: string): boolean {
-  return OFFICE_TYPES.has(value as AllowedUploadMimeType);
-}
-
 export function isRenderableMimeType(value: string): boolean {
-  return (
-    value === "application/pdf" ||
-    OFFICE_TYPES.has(value as AllowedUploadMimeType) ||
-    IMAGE_TYPES.has(value as AllowedUploadMimeType) ||
-    TEXT_TYPES.has(value as AllowedUploadMimeType)
-  );
+  return value === "application/pdf" || IMAGE_TYPES.has(value as AllowedUploadMimeType);
 }

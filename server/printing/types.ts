@@ -32,6 +32,7 @@ export type PageAnalysis = {
   orientation: Orientation;
 };
 
+/** New analyses emit `pdf` or `image`; the other values are legacy snapshot data. */
 export type CanonicalRenderSource = "pdf" | "image" | "text" | "libreoffice";
 
 export type DocumentAnalysis = {

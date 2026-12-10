@@ -19,8 +19,7 @@ export default function DocumentUpload({
   const [isDragging, setIsDragging] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
 
-  const accept =
-    ".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp";
+  const accept = ".pdf,.jpg,.jpeg,.png,.webp";
 
   const handleFiles = useCallback(
     (fileList: FileList | null) => {
@@ -91,7 +90,7 @@ export default function DocumentUpload({
         </p>
 
         <div className="mt-2 sm:mt-4 rounded-full border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600 sm:px-7 sm:text-sm">
-          PDF, Word, PowerPoint, Excel, text and image files
+          PDF, JPG, PNG and WebP files
         </div>
 
         <Button

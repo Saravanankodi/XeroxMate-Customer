@@ -28,14 +28,6 @@ export const MAX_UPLOAD_FILE_SIZE_BYTES = 200 * 1024 * 1024;
 
 export const ALLOWED_UPLOAD_MIME_TYPES = [
   "application/pdf",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.ms-powerpoint",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "text/plain",
-  "text/csv",
   "image/jpeg",
   "image/png",
   "image/webp",
@@ -43,21 +35,7 @@ export const ALLOWED_UPLOAD_MIME_TYPES = [
 
 export type AllowedUploadMimeType = (typeof ALLOWED_UPLOAD_MIME_TYPES)[number];
 
-const ALLOWED_UPLOAD_EXTENSIONS = [
-  ".pdf",
-  ".doc",
-  ".docx",
-  ".ppt",
-  ".pptx",
-  ".xls",
-  ".xlsx",
-  ".txt",
-  ".csv",
-  ".jpg",
-  ".jpeg",
-  ".png",
-  ".webp",
-] as const;
+const ALLOWED_UPLOAD_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png", ".webp"] as const;
 
 const objectKeySchema = z
   .string()

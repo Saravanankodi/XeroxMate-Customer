@@ -5,7 +5,7 @@ import { verifiedUploadSchema } from "@/server/order/order-validation";
 import { isPrintingError } from "@/server/printing/errors";
 import { analyzeUpload } from "@/server/printing/print-estimator";
 
-// Office conversion + PDF analysis can take a while; allow the full serverless budget.
+// Image rendering + PDF analysis can take a while; allow the full serverless budget.
 export const maxDuration = 60;
 
 const analyzeRequestSchema = verifiedUploadSchema.pick({

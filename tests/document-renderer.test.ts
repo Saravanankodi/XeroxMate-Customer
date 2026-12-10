@@ -21,21 +21,6 @@ describe("document-renderer", () => {
     expect(() => assertValidFileSignature("application/pdf", header)).not.toThrow();
   });
 
-  it("paginates plain text into a printable PDF", async () => {
-    const lines = Array.from({ length: 200 }, (_, index) => `Line ${index + 1}`);
-    const bytes = new TextEncoder().encode(lines.join("\n"));
-
-    const rendered = await renderToCanonicalPdf({
-      fileType: "text/plain",
-      fileName: "notes.txt",
-      bytes,
-    });
-
-    expect(rendered.source).toBe("text");
-    const analysis = await analyzePdf(rendered.pdfBytes);
-    expect(analysis.pageCount).toBeGreaterThan(1);
-  });
-
   it("renders an image to a single page PDF preserving aspect ratio", async () => {
     const png = await sharp({
       create: {
@@ -60,14 +45,23 @@ describe("document-renderer", () => {
     expect(page.widthPt / page.heightPt).toBeCloseTo(2, 1);
   });
 
-  it("rejects empty text documents", async () => {
+  it("rejects Office and text MIME types", async () => {
     await expect(
       renderToCanonicalPdf({
-        fileType: "text/plain",
-        fileName: "empty.txt",
-        bytes: new TextEncoder().encode("   \n  "),
+        fileType: "text/plain" as never,
+        fileName: "notes.txt",
+        bytes: new TextEncoder().encode("hello"),
       })
-    ).rejects.toMatchObject({ code: "EMPTY_DOCUMENT" });
+    ).rejects.toMatchObject({ code: "UNSUPPORTED_DOCUMENT_TYPE" });
+
+    await expect(
+      renderToCanonicalPdf({
+        fileType:
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document" as never,
+        fileName: "sample.docx",
+        bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+      })
+    ).rejects.toMatchObject({ code: "UNSUPPORTED_DOCUMENT_TYPE" });
   });
 
   it("rejects unsupported MIME types", async () => {

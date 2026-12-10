@@ -112,7 +112,7 @@ exists. Server-only (Admin SDK); not readable by clients.
 | `pages` | array | Per-page size/orientation. |
 | `detectedPaperSizes` | string[] | Distinct detected sizes. |
 | `hasMixedSizes` | boolean | Mixed size flag. |
-| `source` | string | `pdf` \| `libreoffice` \| `image` \| `text`. |
+| `source` | string | `pdf` \| `image` (legacy orders may contain `libreoffice`/`text`). |
 | `renderer` | string | Renderer identifier. |
 | `schemaVersion` | number | Analysis schema version. |
 | `createdAt` | string | ISO timestamp. |

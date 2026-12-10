@@ -78,6 +78,10 @@ export default function OrderSummary({
             const quantity = doc.settings?.quantity ?? 1;
             const color = doc.settings?.color === "Colour" ? "Colour" : "Black & White";
             const sides = doc.settings?.sides === "Front and back" ? "Duplex" : "Single";
+            const docCost =
+              doc.paperPreview && doc.pricedShopId === shop.id
+                ? doc.paperPreview.totalCost
+                : null;
             return (
               <div key={doc.fileKey} className="flex items-center gap-2.5 rounded-lg bg-white/70 p-2">
                 <div className="hidden sm:block shrink-0 rounded-lg bg-blue-950 p-2 text-white">
@@ -93,6 +97,10 @@ export default function OrderSummary({
                     {quantity === 1 ? "set" : "sets"}
                   </p>
                 </div>
+
+                <p className="shrink-0 text-[11px] font-bold text-blue-900">
+                  {docCost === null ? "—" : `₹${docCost.toFixed(2)}`}
+                </p>
               </div>
             );
           })}

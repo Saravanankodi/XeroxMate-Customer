@@ -1,14 +1,15 @@
-# Printing: pricing, analysis, and Office conversion
+# Printing: pricing and analysis
 
 This document covers how online printing is analyzed, priced, and persisted.
+Uploads are limited to PDF, JPG/JPEG, PNG, and WebP files.
 
 ## Flow overview
 
 1. **Upload** - the browser uploads the file to R2 under the customer's prefix and
    verifies it with the server (`/api/uploads/*`).
 2. **Analyze** (`POST /api/printing/analyze`) - the server verifies the upload,
-   renders it to a canonical PDF when needed, detects the page count and page
-   sizes, and stores an ephemeral analysis in `customer/{uid}/analysisCache`.
+   converts images to a canonical PDF, detects the page count and page sizes,
+   and stores an ephemeral analysis in `customer/{uid}/analysisCache`.
 3. **Shop selection** (`/order/store`) - once a shop is chosen, the browser calls
    `POST /api/printing/calculate` for each document with the selected shop and
    print settings. The server returns a full estimate (paper + services).
@@ -70,19 +71,10 @@ Analysis is stored in `customer/{uid}/analysisCache/{analysisId}` with an
   up automatically (Firestore also ignores expired-but-not-yet-deleted docs at
   read time via the app's own expiry check).
 
-## Office conversion (Vercel-compatible)
-
-LibreOffice cannot run inside Vercel serverless functions, so Office documents
-(`.doc`, `.docx`, `.ppt`, `.pptx`, `.xls`, `.xlsx`) are converted by a separate,
-self-hosted container: `services/office-converter` (see its README).
+## Rendering
 
 `server/printing/document-renderer.ts`:
 
-- PDFs pass through unchanged; images use `sharp`; plain text uses `pdf-lib`.
-- Office files are POSTed to `OFFICE_CONVERTER_URL`/`convert` with the raw bytes
-  plus `X-File-Name`/`X-File-Type` and an optional `Authorization: Bearer` token.
-- Configure `OFFICE_CONVERTER_URL`, `OFFICE_CONVERTER_TOKEN`, and
-  `OFFICE_CONVERTER_TIMEOUT_MS`.
-
-Error codes returned to the client include `LIBREOFFICE_UNAVAILABLE`,
-`CONVERSION_TIMEOUT`, and `CONVERSION_FAILED`.
+- PDFs pass through unchanged and keep their exact page count.
+- JPG, PNG, and WebP images use `sharp` and render as a single page.
+- Unsupported file types return `UNSUPPORTED_DOCUMENT_TYPE`.

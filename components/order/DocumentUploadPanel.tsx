@@ -15,34 +15,10 @@ import type { UploadedDocumentDraft } from "@/lib/order-draft";
 
 const MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024;
 
-const ACCEPTED_EXTENSIONS = [
-  ".pdf",
-  ".doc",
-  ".docx",
-  ".ppt",
-  ".pptx",
-  ".xls",
-  ".xlsx",
-  ".txt",
-  ".csv",
-  ".jpg",
-  ".jpeg",
-  ".png",
-  ".webp",
-] as const;
+const ACCEPTED_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png", ".webp"] as const;
 
 const EXTENSION_TO_MIME: Record<string, string> = {
   ".pdf": "application/pdf",
-  ".doc": "application/msword",
-  ".docx":
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  ".ppt": "application/vnd.ms-powerpoint",
-  ".pptx":
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  ".xls": "application/vnd.ms-excel",
-  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  ".txt": "text/plain",
-  ".csv": "text/csv",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".png": "image/png",
@@ -472,7 +448,7 @@ export default function DocumentUploadPanel({
 
         <div className="mt-5 flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-xs text-slate-400">Supported:</span>
-          {["PDF", "DOC/DOCX", "PPT/PPTX", "XLS/XLSX", "TXT/CSV", "JPG/PNG/WEBP"].map((format) => (
+          {["PDF", "JPG/PNG/WEBP"].map((format) => (
             <span key={format} className="rounded bg-slate-100 px-1.5 py-1 text-xs font-medium text-slate-500">
               {format}
             </span>
