@@ -15,7 +15,6 @@ import PrintShopCard from "@/components/order/PrintShopCard";
 import PaymentButton from "@/components/order/PaymentButton";
 
 import { DEFAULT_PRINT_SETTINGS, useOrderDraft } from "@/lib/order-draft";
-import { addPlacedOrder } from "@/lib/placed-orders";
 
 const CAMPUS_SUBSIDY = 0.04;
 const PLATFORM_FEE = 0;
@@ -51,13 +50,32 @@ function isOnlinePayment(paymentType: PaymentType) {
   return paymentType === "payFull" || paymentType === "payAdvance";
 }
 
+/**
+ * Share of the order total collected online for a payment method:
+ * Pay Full -> 100%, Pay Advance -> 50%, other (pickup/delivery) -> 0%.
+ * Mirrors the server-side ONLINE_PAYMENT_PERCENT so the preview matches the
+ * amount charged by Razorpay.
+ */
+function onlineAmountFor(paymentType: PaymentType, total: number) {
+  if (paymentType === "payFull") return total;
+  if (paymentType === "payAdvance") return total / 2;
+  return 0;
+}
+
+type CreatedOrder = {
+  id: string;
+  orderCode: string;
+  totalAmount: number;
+  onlinePayableAmount: number;
+};
+
 export default function PaymentPage() {
   const router = useRouter();
   const { draft, updateDraft, resetDraft } = useOrderDraft();
 
   const [paymentType, setPaymentType] = useState<PaymentType>("payFull");
   const [submitted, setSubmitted] = useState(false);
-  const [orderId, setOrderId] = useState<string | null>(null);
+  const [createdOrder, setCreatedOrder] = useState<CreatedOrder | null>(null);
   const [isCreatingOrder, setIsCreatingOrder] = useState(false);
   const [createOrderError, setCreateOrderError] = useState<string | null>(null);
 
@@ -91,46 +109,58 @@ export default function PaymentPage() {
 
   const paymentMethod = getPaymentMethod(paymentType);
   const isOnline = isOnlinePayment(paymentType);
-  const amountToPay = paymentType === "payAdvance" ? total / 2 : total;
+  const estimatedOnline = onlineAmountFor(paymentType, total);
+  // Once the order is persisted, use the server-calculated split so the
+  // Razorpay charge always matches what is stored in Firestore.
+  const amountToPay = createdOrder?.onlinePayableAmount ?? estimatedOnline;
   const amountDisplay = `₹${amountToPay.toFixed(2)}`;
+  const orderId = createdOrder?.id ?? null;
+  const displayOrderId = createdOrder?.orderCode ?? createdOrder?.id ?? null;
 
-  async function createOrderOnServer() {
+  async function createOrderOnServer(): Promise<CreatedOrder | null> {
     if (isCreatingOrder) return null;
 
     setIsCreatingOrder(true);
     setCreateOrderError(null);
 
-      try {
-        const idempotencyKey = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-        const response = await fetch("/api/orders", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            shopId: draft.shopId,
-            fulfillmentMode: draft.fulfillment,
-            deliveryAddress: draft.deliveryAddress,
-            paymentMethod,
-            customerNote: operatorNotes,
-            documents: draft.documents.map((doc) => ({
-              fileKey: doc.fileKey,
-              fileName: doc.fileName,
-              fileType: doc.fileType,
-              fileSize: doc.fileSize,
-              pageCount: doc.pageCount,
-              settings: doc.settings ?? DEFAULT_PRINT_SETTINGS,
-              printing: doc.printing ?? undefined,
-            })),
-            idempotencyKey,
-          }),
-        });
+    try {
+      const idempotencyKey = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const response = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shopId: draft.shopId,
+          fulfillmentMode: draft.fulfillment,
+          deliveryAddress:
+            draft.fulfillment === "delivery" && draft.deliveryAddress
+              ? { line1: draft.deliveryAddress }
+              : null,
+          paymentMethod,
+          customerNote: operatorNotes,
+          documents: draft.documents.map((doc) => ({
+            fileKey: doc.fileKey,
+            fileName: doc.fileName,
+            fileType: doc.fileType,
+            fileSize: doc.fileSize,
+            pageCount: doc.pageCount,
+            settings: doc.settings ?? DEFAULT_PRINT_SETTINGS,
+            printing: doc.printing ?? undefined,
+          })),
+          idempotencyKey,
+        }),
+      });
 
       const data = await response.json();
 
       if (!response.ok || !data.ok) {
         throw new Error(data.error || "Failed to create order");
       }
-
-      return data.order.id;
+      return {
+        id: data.order.id,
+        orderCode: data.order.orderCode ?? data.order.id,
+        totalAmount: data.order.totalAmount,
+        onlinePayableAmount: data.order.onlinePayableAmount ?? 0,
+      };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to create order";
       setCreateOrderError(message);
@@ -141,58 +171,24 @@ export default function PaymentPage() {
   }
 
   async function handlePlaceOrder() {
-    if (submitted || isCreatingOrder) return;
+    if (submitted || isCreatingOrder || createdOrder) return;
 
-    if (isOnline) {
-      const createdOrderId = await createOrderOnServer();
-      if (!createdOrderId) return;
+    // Every order (online or offline) is persisted to Firestore first. For
+    // online methods the order stays in `pending_payment` and the Razorpay
+    // charge is collected afterwards; offline methods finalize immediately.
+    const order = await createOrderOnServer();
+    if (!order) return;
 
-      setOrderId(createdOrderId);
-      setSubmitted(true);
-    } else {
-      const nextOrderId = `XM-${Date.now().toString().slice(-6)}`;
+    setCreatedOrder(order);
 
-      const shopInitials = shopName
-        .split(" ")
-        .filter(Boolean)
-        .map((word) => word[0])
-        .join("")
-        .slice(0, 2)
-        .toUpperCase();
-
-      addPlacedOrder({
-        id: nextOrderId,
-        status: "awaiting_acceptance",
-        submittedAt: new Date().toISOString(),
-        shopName,
-        shopInitials,
-        shopAddress,
-        rating: 5.0,
-        location: shopAddress,
-        total,
-        balanceDue: total,
-        paymentMethod: getPaymentLabel(paymentType),
-        pickupPin: String(Math.floor(1000 + Math.random() * 9000)),
-        pickupToken: `${nextOrderId}-TN-KUM`,
-        documentName: fileName,
-        documentPages: pageCount,
-        documentSize: draft.fileSize
-          ? `${(draft.fileSize / (1024 * 1024)).toFixed(2)} MB`
-          : undefined,
-        documentCost: printingCost,
-        deliveryFee,
-        wrapperFee,
-        settings: draft.documents[0]?.settings ?? DEFAULT_PRINT_SETTINGS,
-        fulfillment: draft.fulfillment,
-      });
-
-      setOrderId(nextOrderId);
+    if (!isOnline) {
       setSubmitted(true);
     }
   }
 
   function handlePaymentSuccess(paymentId: string) {
     console.log("Payment successful:", paymentId);
+    setSubmitted(true);
   }
 
   function handlePaymentFailure(error: string) {
@@ -227,6 +223,7 @@ export default function PaymentPage() {
                 <PaymentMethod
                   value={paymentType}
                   onChange={setPaymentType}
+                  disabled={Boolean(createdOrder)}
                 />
 
                 <ShopOperatorNotes
@@ -354,7 +351,7 @@ export default function PaymentPage() {
         {submitted && orderId && (
           <div className="">
             <OrderSuccess
-              orderId={orderId}
+              orderId={displayOrderId ?? orderId}
               shopName={shopName}
               paymentLabel={getPaymentLabel(paymentType)}
               fileName={fileName}
@@ -362,6 +359,7 @@ export default function PaymentPage() {
               printingCost={printingCost}
               deliveryFee={deliveryFee}
               wrapperFee={wrapperFee}
+              subsidy={subsidy}
               paidOnline={paidOnline}
               onViewOrders={() => {
                 resetDraft();

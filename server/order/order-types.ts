@@ -108,6 +108,29 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const PAYMENT_GATEWAYS = ["razorpay", "counter"] as const;
 export type PaymentGateway = (typeof PAYMENT_GATEWAYS)[number];
 
+/**
+ * Share of the order total collected online (Razorpay) for each payment method.
+ * - razorpay_full: 100% collected upfront
+ * - razorpay_advance: 50% collected upfront, remaining balance at pickup/delivery
+ * - pay_at_shop / cash_on_delivery: 0% online, collected offline at handover
+ */
+export const ONLINE_PAYMENT_PERCENT: Record<PaymentMethod, number> = {
+  razorpay_full: 100,
+  razorpay_advance: 50,
+  pay_at_shop: 0,
+  cash_on_delivery: 0,
+};
+
+/** Amount that must be collected online via the gateway for a given total. */
+export function getOnlinePayableAmount(paymentMethod: PaymentMethod, totalAmount: number): {
+  percent: number;
+  amount: number;
+} {
+  const percent = ONLINE_PAYMENT_PERCENT[paymentMethod] ?? 0;
+  const amount = Math.round((((totalAmount * percent) / 100) + Number.EPSILON) * 100) / 100;
+  return { percent, amount };
+}
+
 export const PAYMENT_RECORD_STATUSES = [
   "created",
   "pending",
@@ -418,6 +441,10 @@ export type OrderDocument = {
   paymentStatus: PaymentStatus;
   /** Requested payment method. */
   paymentMethod: PaymentMethod;
+  /** Percentage of totalAmount collected online via the gateway (0/50/100). */
+  onlinePaymentPercent: number;
+  /** Amount collected online via the gateway at checkout, in INR rupees. 0 for offline methods. */
+  onlinePayableAmount: number;
   /** Server-calculated pricing breakdown. */
   pricing: OrderPricing;
   /** Total amount in INR rupees (duplicated for query/display convenience). */

@@ -19,6 +19,7 @@ import {
 } from "@/server/order/order-validation";
 import {
   canCustomerCancelOrder,
+  getOnlinePayableAmount,
   type OrderApi,
   type OrderDocumentAnalysisSnapshot,
   type OrderDocumentApi,
@@ -354,6 +355,7 @@ export async function createOrderForCustomer(params: {
   }
 
   const paymentPolicy = getPaymentPolicy(input.paymentMethod, totalAmount);
+  const onlinePayment = getOnlinePayableAmount(input.paymentMethod, totalAmount);
   const orderId = generateOrderId();
   const orderCode = formatOrderCode();
   const pickupPin = input.fulfillmentMode === "pickup" ? generatePickupPin() : null;
@@ -382,6 +384,8 @@ export async function createOrderForCustomer(params: {
     orderStatus: paymentPolicy.orderStatus,
     paymentStatus: paymentPolicy.paymentStatus,
     paymentMethod: input.paymentMethod,
+    onlinePaymentPercent: onlinePayment.percent,
+    onlinePayableAmount: onlinePayment.amount,
     pricing: {
       printingCost,
       deliveryFee,

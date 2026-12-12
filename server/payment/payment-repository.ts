@@ -118,10 +118,15 @@ export async function findPaymentByRazorpayPaymentId(razorpayPaymentId: string) 
 export async function findPaymentsForOrder(orderId: string): Promise<PaymentApi[]> {
   const snapshot = await getPaymentsCollection()
     .where("orderId", "==", orderId)
-    .orderBy("createdAt", "desc")
     .get();
 
-  return snapshot.docs.map((doc) => toPaymentApi(doc.id, doc.data() as PaymentDocData));
+  return snapshot.docs
+    .map((doc) => toPaymentApi(doc.id, doc.data() as PaymentDocData))
+    .sort((a, b) => {
+      const aTime = a.createdAt ? Date.parse(a.createdAt) : 0;
+      const bTime = b.createdAt ? Date.parse(b.createdAt) : 0;
+      return bTime - aTime;
+    });
 }
 
 export async function createPaymentRecord(params: {

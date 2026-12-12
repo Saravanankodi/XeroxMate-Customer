@@ -21,6 +21,8 @@ export type OrderTab =
 
 export interface PrintOrder {
   id: string;
+  /** Human-friendly order code (e.g. XM-20261210-AB12CD) for display. */
+  orderCode?: string;
   status: OrderStatus;
   submittedAt: string;
   shopName: string;

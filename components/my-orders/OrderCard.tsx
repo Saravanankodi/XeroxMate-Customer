@@ -5,6 +5,7 @@ import { Star, Ticket, X } from "lucide-react";
 
 type OrderCardData = {
   id: string;
+  orderCode?: string;
   shopName: string;
   location: string;
   status: string;
@@ -85,7 +86,7 @@ export default function OrderCard({
                 href={`/my-orders/${order.id}`}
                 className="hover:text-blue-700 hover:underline"
               >
-                {order.id}
+                {order.orderCode ?? order.id}
               </Link>
             </h3>
 

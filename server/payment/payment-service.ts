@@ -11,6 +11,7 @@ import {
   type OrderApi,
   type PaymentStatus,
   canTransitionPaymentStatus,
+  getOnlinePayableAmount,
 } from "@/server/order/order-types";
 import {
   appendProcessedEventId,
@@ -61,33 +62,35 @@ export function calculatePaymentAmounts(
   mode: "full" | "advance"
 ): PaymentAmounts {
   const { totalAmount, balanceDue, paymentMethod } = order;
+  void mode; // client hint only; stored payment method decides the share
 
-  if (paymentMethod === "razorpay_full") {
-    const amountToPay = balanceDue;
-    return {
-      totalAmount,
-      amountToPay,
-      amountMinor: Math.round(amountToPay * 100),
-      isAdvance: false,
-    };
+  // The payment method stored on the order is authoritative:
+  // pay full -> 100%, pay advance -> 50%, offline methods -> not payable online.
+  const online = getOnlinePayableAmount(paymentMethod, totalAmount);
+
+  if (online.percent <= 0) {
+    throw new PaymentServiceError(
+      "INVALID_PAYMENT_METHOD",
+      `Online payment not available for payment method: ${paymentMethod}`,
+      400
+    );
   }
 
-  if (paymentMethod === "razorpay_advance") {
-    const advanceAmount = roundMoney(totalAmount / 2);
-    const amountToPay = Math.min(advanceAmount, balanceDue);
-    return {
-      totalAmount,
-      amountToPay,
-      amountMinor: Math.round(amountToPay * 100),
-      isAdvance: true,
-    };
+  // `mode` is only a client hint; the configured share of the total wins.
+  const target = online.amount > 0 ? online.amount : order.onlinePayableAmount;
+  const remaining = balanceDue > 0 ? balanceDue : target;
+  const amountToPay = roundMoney(Math.min(target, remaining));
+
+  if (amountToPay <= 0) {
+    throw new PaymentServiceError("NOTHING_TO_PAY", "No amount due for payment.", 400);
   }
 
-  throw new PaymentServiceError(
-    "INVALID_PAYMENT_METHOD",
-    `Online payment not available for payment method: ${paymentMethod}`,
-    400
-  );
+  return {
+    totalAmount,
+    amountToPay,
+    amountMinor: Math.round(amountToPay * 100),
+    isAdvance: online.percent < 100,
+  };
 }
 
 export async function createRazorpayOrderForCustomer(params: {
@@ -282,7 +285,12 @@ export async function verifyPaymentAndUpdateOrder(params: {
     throw new PaymentServiceError("PAYMENT_UPDATE_FAILED", "Failed to update payment record.", 500);
   }
 
-  return { payment: updatedPayment, order };
+  // Reflect the captured amount on the order immediately so the customer sees
+  // the correct paid/balance values without waiting for the async webhook.
+  await reconcileOrderPayment(order.id, payment.id);
+  const refreshedOrder = await getOrderByIdForCustomer(order.id, params.uid);
+
+  return { payment: updatedPayment, order: refreshedOrder ?? order };
 }
 
 export async function processWebhookEvent(params: {

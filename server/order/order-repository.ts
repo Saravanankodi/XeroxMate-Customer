@@ -66,6 +66,8 @@ function toOrderApi(id: string, data: OrderDocData): OrderApi {
     orderStatus: (data.orderStatus as OrderStatus) ?? "awaiting_acceptance",
     paymentStatus: (data.paymentStatus as OrderApi["paymentStatus"]) ?? "not_required",
     paymentMethod: (data.paymentMethod as OrderApi["paymentMethod"]) ?? "pay_at_shop",
+    onlinePaymentPercent: asNumber(data.onlinePaymentPercent, 0),
+    onlinePayableAmount: asNumber(data.onlinePayableAmount, 0),
     pricing: (data.pricing as OrderApi["pricing"]) ?? {
       printingCost: 0,
       deliveryFee: 0,
@@ -228,15 +230,17 @@ export function getOrderDocumentsCollection(orderId: string) {
 }
 
 export async function findOrderByIdempotencyKey(customerId: string, idempotencyKey: string) {
-  const snapshot = await getOrdersCollection()
-    .where("customerId", "==", customerId)
-    .where("idempotencyKey", "==", idempotencyKey)
-    .limit(1)
+  const idemSnap = await getAdminDb()
+    .collection(ORDER_IDEMPOTENCY_COLLECTION)
+    .doc(idempotencyDocId(customerId, idempotencyKey))
     .get();
+  if (!idemSnap.exists) return null;
 
-  const doc = snapshot.docs[0];
-  if (!doc) return null;
-  return toOrderApi(doc.id, doc.data() as OrderDocData);
+  const data = idemSnap.data() as Record<string, unknown> | undefined;
+  const orderId = typeof data?.orderId === "string" ? data.orderId : null;
+  if (!orderId) return null;
+
+  return getOrderByIdForCustomer(orderId, customerId);
 }
 
 export async function getOrderByIdForCustomer(orderId: string, customerId: string) {
@@ -264,42 +268,43 @@ export async function listOrdersForCustomer(params: {
   status?: OrderStatus;
 }): Promise<ListOrdersResult> {
   const { customerId, limit, cursor, status } = params;
-  let query = getOrdersCollection().where("customerId", "==", customerId);
+  const query = getOrdersCollection().where("customerId", "==", customerId);
 
-  if (status) {
-    query = query.where("orderStatus", "==", status);
-  }
-
-  query = query.orderBy("createdAt", "desc").orderBy("__name__", "desc").limit(limit);
+  // Sort/paginate in memory to avoid requiring a deployed Firestore composite index.
+  const snapshot = await query.get();
+  let orders = snapshot.docs
+    .map((doc) => toOrderApi(doc.id, doc.data() as OrderDocData))
+    .filter((order) => (status ? order.orderStatus === status : true))
+    .sort((a, b) => {
+      const aTime = a.createdAt ? Date.parse(a.createdAt) : 0;
+      const bTime = b.createdAt ? Date.parse(b.createdAt) : 0;
+      return bTime - aTime || b.id.localeCompare(a.id);
+    });
 
   if (cursor) {
     const decoded = decodeOrderCursor(cursor);
     if (!decoded) {
       throw new Error("Invalid cursor.");
     }
-    const cursorDate = Timestamp.fromDate(new Date(decoded.createdAtIso));
-    const cursorDoc = await getOrderRef(decoded.id).get();
-    if (cursorDoc.exists) {
-      query = query.startAfter(cursorDate, cursorDoc.id);
-    } else {
-      query = query.startAfter(cursorDate, decoded.id);
-    }
+    orders = orders.filter((order) => {
+      const createdAt = order.createdAt ?? "";
+      return (
+        createdAt < decoded.createdAtIso ||
+        (createdAt === decoded.createdAtIso && order.id < decoded.id)
+      );
+    });
   }
 
-  const snapshot = await query.get();
-  const orders = snapshot.docs.map((doc) => toOrderApi(doc.id, doc.data() as OrderDocData));
-
+  const page = orders.slice(0, limit);
   let nextCursor: string | null = null;
-  if (snapshot.docs.length === limit) {
-    const last = snapshot.docs[snapshot.docs.length - 1] as QueryDocumentSnapshot<DocumentData>;
-    const lastData = last.data() as OrderDocData;
-    const createdAtIso = asIsoDate(lastData.createdAt);
-    if (createdAtIso) {
-      nextCursor = encodeOrderCursor({ createdAtIso, id: last.id });
+  if (orders.length > limit) {
+    const last = page[page.length - 1];
+    if (last?.createdAt) {
+      nextCursor = encodeOrderCursor({ createdAtIso: last.createdAt, id: last.id });
     }
   }
 
-  return { orders, nextCursor };
+  return { orders: page, nextCursor };
 }
 
 function idempotencyDocId(customerId: string, idempotencyKey: string) {
