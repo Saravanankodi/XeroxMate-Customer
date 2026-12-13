@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, CreditCard, Loader2, AlertCircle } from "lucide-react";
 
@@ -49,10 +49,6 @@ function isOnlinePayment(paymentType: PaymentType) {
   return paymentType === "payFull" || paymentType === "payAdvance";
 }
 
-function createIdempotencyKey() {
-  return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
 export default function PaymentPage() {
   const router = useRouter();
   const { draft, updateDraft, resetDraft } = useOrderDraft();
@@ -62,7 +58,10 @@ export default function PaymentPage() {
   const [completedOrder, setCompletedOrder] = useState<CheckoutSuccess | null>(null);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [placeOrderError, setPlaceOrderError] = useState<string | null>(null);
-  const [idempotencyKey] = useState(createIdempotencyKey);
+
+  // useId is stable across SSR and hydration, unlike Date.now()/Math.random(),
+  // which Next.js rejects when read during the prerender.
+  const idempotencyKey = `idem_id_${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
 
   const shopName = draft.shopName ?? "Tamil Printers";
   const shopAddress =
