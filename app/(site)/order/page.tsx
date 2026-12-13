@@ -360,23 +360,6 @@ export default function SpecificationsPage() {
                   </button>
                 </div>
               </div>
-              <label className="block min-w-0">
-                <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">
-                  Document Pages {hasVerifiedAnalysis && <span className="normal-case text-emerald-600">(verified)</span>}
-                </span>
-                <input
-                  type="number"
-                  min={1}
-                  max={5000}
-                  value={activeDocument.pageCount ?? 1}
-                  readOnly={hasVerifiedAnalysis}
-                  disabled={hasVerifiedAnalysis}
-                  onChange={(event) =>
-                    updateDocumentPageCount(activeDocument.fileKey, Number(event.target.value))
-                  }
-                  className="h-8 w-full rounded-md border border-slate-300 bg-white px-3 text-xs outline-none transition read-only:bg-slate-50 read-only:text-slate-500 disabled:cursor-not-allowed focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-11 sm:text-sm"
-                />
-              </label>
               <SelectField label="Colour Profile" value={settings.color} onChange={(value) => updateSetting("color", value)} options={["Black & White", "Colour"]} />
               <SelectField label="Format / Print Sides" value={settings.sides} onChange={(value) => updateSetting("sides", value)} options={["Front only", "Front and back"]} />
               <SelectField label="Binding Type" value={settings.binding} onChange={(value) => updateSetting("binding", value)} options={["No binding", "Staple binding", "Spiral binding", "Comb binding"]} />

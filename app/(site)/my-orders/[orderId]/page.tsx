@@ -7,7 +7,7 @@ import { Plus, RefreshCw } from "lucide-react";
 
 import OrderStatusCard from "@/components/order-details/OrderStatusCard";
 import SpoolerTimeline from "@/components/order-details/SpoolerTimeline";
-import DocumentInspection from "@/components/order-details/DocumentInspection";
+import OrderDocumentPanel from "@/components/order-details/OrderDocumentPanel";
 import PickupTokenCard from "@/components/order-details/PickupTokenCard";
 import PaymentBreakdown from "@/components/order-details/PaymentBreakdown";
 import ReviewPanel from "@/components/order-details/ReviewPanel";
@@ -15,6 +15,7 @@ import AssignedPrintShop from "@/components/order-details/AssignedPrintShop";
 
 import type {
   OrderDetails,
+  OrderDocumentDetail,
   PrintSpecification as PrintSpecificationType,
 } from "@/types/order-details";
 import {
@@ -93,6 +94,24 @@ function formatShortDate(value?: string) {
 function formatFileSize(bytes?: number) {
   if (!bytes || bytes <= 0) return "-";
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function mapDocumentSpecification(
+  settings: ApiOrderDocument["settings"] | undefined,
+  fulfillmentMode: ApiOrder["fulfillmentMode"]
+): PrintSpecificationType {
+  return {
+    paper: settings?.paper ?? "A4 Paper",
+    printType: settings?.color ?? "Black & White",
+    sides: settings?.sides ?? "Front Only",
+    orientation: settings?.orientation ?? "Portrait",
+    copies: settings?.quantity ?? 1,
+    pages: settings?.pageRange ?? "All pages",
+    pageLayout: settings?.layout ?? "1 Page / Sheet",
+    binding: settings?.binding ?? "None",
+    extras: settings?.finishing ?? "None",
+    deliveryOption: fulfillmentMode === "delivery" ? "Delivery" : "Pickup",
+  };
 }
 
 function OrderDetailsContent() {
@@ -183,7 +202,6 @@ function OrderDetailsContent() {
   const total = orderData.totalAmount;
   const balance = orderData.balanceDue;
   const primaryDoc = documents[0];
-  const settings = primaryDoc?.settings;
 
   const documentName =
     documents.length > 1
@@ -214,19 +232,18 @@ function OrderDetailsContent() {
     shopRating: 5,
   };
 
-  const specification: PrintSpecificationType = {
-    paper: settings?.paper ?? "A4 Paper",
-    printType: settings?.color ?? "Black & White",
-    sides: settings?.sides ?? "Front Only",
-    orientation: settings?.orientation ?? "Portrait",
-    copies: settings?.quantity ?? 1,
-    pages: settings?.pageRange ?? "All pages",
-    pageLayout: settings?.layout ?? "1 Page / Sheet",
-    binding: settings?.binding ?? "None",
-    extras: settings?.finishing ?? "None",
-    deliveryOption:
-      orderData.fulfillmentMode === "delivery" ? "Delivery" : "Pickup",
-  };
+  const documentDetails: OrderDocumentDetail[] = documents.map((doc) => ({
+    id: doc.id,
+    fileName: doc.fileName || "Document.pdf",
+    fileType: doc.fileType || "application/pdf",
+    fileSize: doc.fileSize ?? 0,
+    pageCount: doc.pageCount,
+    printCost: doc.printCost ?? 0,
+    specification: mapDocumentSpecification(
+      doc.settings,
+      orderData.fulfillmentMode
+    ),
+  }));
 
   const queuePosition = currentStage < 5 ? 2 : 0;
 
@@ -307,11 +324,9 @@ function OrderDetailsContent() {
               queuePosition={queuePosition}
             />
 
-            <DocumentInspection
-              fileName={order.documentName}
-              pages={order.documentPages}
-              fileSize={order.documentSize}
-              specification={specification}
+            <OrderDocumentPanel
+              orderId={order.id}
+              documents={documentDetails}
             />
           </div>
 

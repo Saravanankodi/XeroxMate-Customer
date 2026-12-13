@@ -391,7 +391,7 @@ export default function DocumentUploadPanel({
           </div>
         )} */}
 
-        {items.length > 0 && (
+        {/* {items.length > 0 && (
           <div className="mt-4 space-y-2">
             {items.map((item) => (
               <div key={item.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -444,7 +444,7 @@ export default function DocumentUploadPanel({
               </div>
             ))}
           </div>
-        )}
+        )} */}
 
         <div className="mt-5 flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-xs text-slate-400">Supported:</span>

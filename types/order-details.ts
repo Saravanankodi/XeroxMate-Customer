@@ -28,3 +28,15 @@ export interface PrintSpecification {
   extras: string;
   deliveryOption: string;
 }
+
+export interface OrderDocumentDetail {
+  id: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  pageCount: number | null;
+  printCost: number;
+  specification: PrintSpecification;
+  /** Presigned/raw file URL when available; actions are disabled otherwise. */
+  fileUrl?: string;
+}
