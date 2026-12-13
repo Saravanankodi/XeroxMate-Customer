@@ -33,15 +33,20 @@ const PAYMENT_STATUS_LABELS: Record<string, string> = {
   pending: "Payment Pending",
   authorized: "Payment Authorized",
   captured: "Paid",
+  paid: "Paid",
+  partial: "Partially Paid",
   partially_paid: "Partially Paid",
   failed: "Payment Failed",
   refunded: "Refunded",
 };
 
 export function paymentStatusLabel(status: string, balanceDue: number): string {
-  if (status === "refunded") return "Refunded";
-  if (status === "captured" || balanceDue <= 0) return "Paid";
-  return PAYMENT_STATUS_LABELS[status] ?? status.replaceAll("_", " ");
+  const normalized = (status ?? "").toLowerCase();
+  if (normalized === "refunded") return "Refunded";
+  if (normalized === "partial" || normalized === "partially_paid") return "Partially Paid";
+  if (normalized === "failed") return "Payment Failed";
+  if (normalized === "captured" || normalized === "paid" || balanceDue <= 0) return "Paid";
+  return PAYMENT_STATUS_LABELS[normalized] ?? status.replaceAll("_", " ");
 }
 
 function initials(name: string) {

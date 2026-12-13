@@ -37,6 +37,7 @@ import {
 import { getShopById } from "@/server/shop/shop-repository";
 import { assertObjectKeyOwnedByUser, verifyUploadedObject } from "@/server/storage/storage-service";
 import type { PrintShopApi } from "@/types/shop";
+import { type OrderAmountBreakdown, computeOrderAmounts } from "@/lib/pricing";
 
 export class OrderServiceError extends Error {
   status: number;
@@ -305,19 +306,23 @@ export type CreateOrderResult = {
   reused: boolean;
 };
 
-export async function createOrderForCustomer(params: {
-  uid: string;
-  userName?: string;
-  userPhone?: string;
-  userEmail?: string;
-  input: CreateOrderRequest;
-}): Promise<CreateOrderResult> {
-  const { uid, input } = params;
+type OrderPricingContext = {
+  shop: PrintShopApi;
+  customer: Awaited<ReturnType<typeof getCustomer>>;
+  documentCosts: DocumentCost[];
+  amounts: OrderAmountBreakdown;
+};
 
-  const existing = await findOrderByIdempotencyKey(uid, input.idempotencyKey);
-  if (existing) {
-    return { order: existing, reused: true };
-  }
+/**
+ * Load the shop/customer, verify uploads and compute authoritative per-document
+ * costs and order amounts without persisting anything. Shared by order creation
+ * and the pre-payment checkout quote so both use identical pricing.
+ */
+async function prepareOrderPricingContext(params: {
+  uid: string;
+  input: CreateOrderRequest;
+}): Promise<OrderPricingContext> {
+  const { uid, input } = params;
 
   const [shop, customer] = await Promise.all([
     getShopById(input.shopId),
@@ -342,11 +347,10 @@ export async function createOrderForCustomer(params: {
   const printingCost = roundMoney(documentCosts.reduce((sum, item) => sum + item.printCost, 0));
   const deliveryFee = input.fulfillmentMode === "delivery" ? roundMoney(shop.pricing.deliveryFee) : 0;
   const wrapperFee = 0;
-  const discount = 0;
-  const platformFee = 0;
-  const totalAmount = roundMoney(printingCost + deliveryFee + wrapperFee + platformFee - discount);
 
-  if (shop.pricing.minimumOrderAmount > 0 && totalAmount < shop.pricing.minimumOrderAmount) {
+  const amounts = computeOrderAmounts({ printingCost, deliveryFee, wrapperFee });
+
+  if (shop.pricing.minimumOrderAmount > 0 && amounts.totalAmount < shop.pricing.minimumOrderAmount) {
     throw new OrderServiceError(
       "MINIMUM_ORDER_AMOUNT",
       `Minimum order amount for this shop is ₹${shop.pricing.minimumOrderAmount.toFixed(2)}.`,
@@ -354,7 +358,52 @@ export async function createOrderForCustomer(params: {
     );
   }
 
-  const paymentPolicy = getPaymentPolicy(input.paymentMethod, totalAmount);
+  return { shop, customer, documentCosts, amounts };
+}
+
+/** Authoritative order totals for a checkout, computed without writing to Firestore. */
+export async function quoteOrderForCustomer(params: {
+  uid: string;
+  input: CreateOrderRequest;
+}): Promise<OrderAmountBreakdown> {
+  const { amounts } = await prepareOrderPricingContext(params);
+  return amounts;
+}
+
+export async function createOrderForCustomer(params: {
+  uid: string;
+  userName?: string;
+  userPhone?: string;
+  userEmail?: string;
+  input: CreateOrderRequest;
+  /**
+   * When an online payment has already been captured, the caller supplies the
+   * settled payment policy so the order is created directly as paid.
+   */
+  paymentOverride?: {
+    orderStatus: OrderStatus;
+    paymentStatus: PaymentStatus;
+    amountPaid: number;
+    balanceDue: number;
+  };
+}): Promise<CreateOrderResult> {
+  const { uid, input } = params;
+
+  const existing = await findOrderByIdempotencyKey(uid, input.idempotencyKey);
+  if (existing) {
+    return { order: existing, reused: true };
+  }
+
+  const { shop, customer, documentCosts, amounts } = await prepareOrderPricingContext({
+    uid,
+    input,
+  });
+
+  const { printingCost, deliveryFee, wrapperFee, discount, platformFee, totalAmount } = amounts;
+
+  const paymentPolicy = params.paymentOverride
+    ? { ...params.paymentOverride, latestPaymentId: null as null }
+    : getPaymentPolicy(input.paymentMethod, totalAmount);
   const onlinePayment = getOnlinePayableAmount(input.paymentMethod, totalAmount);
   const orderId = generateOrderId();
   const orderCode = formatOrderCode();

@@ -12,6 +12,8 @@ import {
   BadgeCheck,
 } from "lucide-react";
 
+import { computeOrderAmounts } from "@/lib/pricing";
+
 
 
 type OrderSummaryProps = {
@@ -31,9 +33,9 @@ export default function OrderSummary({
 }: OrderSummaryProps) {
   const totalPages = documents.reduce((sum, doc) => sum + (doc.pageCount ?? 0), 0);
   const printCost = printingCost;
-  const subsidy = 0;
-  const tax = 0;
-  const total = Math.max(0, printCost - subsidy + tax);
+  const { platformFee, totalAmount: total } = computeOrderAmounts({
+    printingCost: printCost,
+  });
 
   return (
     <aside className="sm:rounded-2xl rounded-lg border border-slate-200 bg-white p-3 shadow-sm sm:p-5">
@@ -117,16 +119,9 @@ export default function OrderSummary({
 
         <div className="flex items-center justify-between gap-3">
           <span className="text-secondary">
-            Campus Student Subsidy
+            Platform Fee (4%)
           </span>
-          <b className="text-emerald-700">
-            −₹{subsidy.toFixed(2)} (Waived)
-          </b>
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-secondary">GST (included)</span>
-          <b>₹{tax.toFixed(2)}</b>
+          <b>₹{platformFee.toFixed(2)}</b>
         </div>
       </div>
 

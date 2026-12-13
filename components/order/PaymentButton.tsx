@@ -3,11 +3,18 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { Loader2, CheckCircle, AlertCircle, CreditCard } from "lucide-react";
 
-type PaymentButtonProps = {
+import type { CreateOrderRequest } from "@/server/order/order-validation";
+
+export type CheckoutSuccess = {
   orderId: string;
+  orderCode: string;
+};
+
+type PaymentButtonProps = {
+  orderPayload: CreateOrderRequest;
   mode: "full" | "advance";
   amountDisplay: string;
-  onSuccess: (paymentId: string) => void;
+  onSuccess: (result: CheckoutSuccess) => void;
   onFailure: (error: string) => void;
   disabled?: boolean;
   className?: string;
@@ -61,7 +68,7 @@ interface RazorpayInstance {
 }
 
 export default function PaymentButton({
-  orderId,
+  orderPayload,
   mode,
   amountDisplay,
   onSuccess,
@@ -71,6 +78,7 @@ export default function PaymentButton({
 }: PaymentButtonProps) {
   const [status, setStatus] = useState<"idle" | "loading" | "processing" | "success" | "error">("idle");
   const statusRef = useRef(status);
+  const settledRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [razorpayLoaded, setRazorpayLoaded] = useState(false);
 
@@ -91,7 +99,7 @@ export default function PaymentButton({
   }, []);
 
   const handlePayment = useCallback(async () => {
-    if (disabled || status === "loading" || status === "processing") return;
+    if (disabled || status === "loading" || status === "processing" || settledRef.current) return;
 
     if (!razorpayLoaded) {
       setErrorMessage("Payment gateway is still loading. Please wait a moment and try again.");
@@ -104,35 +112,37 @@ export default function PaymentButton({
     setErrorMessage(null);
 
     try {
-      const response = await fetch("/api/payments/create-order", {
+      // Price the order and open a Razorpay order. No Firestore order exists yet.
+      const checkoutResponse = await fetch("/api/payments/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId, mode }),
+        body: JSON.stringify({ order: orderPayload, mode }),
       });
 
-      const data = await response.json();
+      const checkoutData = await checkoutResponse.json();
 
-      if (!response.ok || !data.ok) {
-        throw new Error(data.error || "Failed to create payment order");
+      if (!checkoutResponse.ok || !checkoutData.ok) {
+        throw new Error(checkoutData.error || "Failed to start checkout");
       }
 
       setStatus("processing");
 
       const options: RazorpayOptions = {
-        key: data.keyId,
-        amount: data.amountMinor,
-        currency: data.currency,
+        key: checkoutData.keyId,
+        amount: checkoutData.amountMinor,
+        currency: checkoutData.currency,
         name: "Xeroxmate",
         description: mode === "full" ? "Full Payment" : "Advance Payment (50%)",
-        order_id: data.razorpayOrderId,
+        order_id: checkoutData.razorpayOrderId,
         handler: async (response: RazorpayResponse) => {
           setStatus("processing");
           try {
-            const verifyResponse = await fetch("/api/payments/verify", {
+            // Verify the signature, then create and settle the order server-side.
+            const verifyResponse = await fetch("/api/payments/verify-checkout", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                orderId,
+                checkoutId: checkoutData.checkoutId,
                 razorpayOrderId: response.razorpay_order_id,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature,
@@ -145,8 +155,12 @@ export default function PaymentButton({
               throw new Error(verifyData.error || "Payment verification failed");
             }
 
+            settledRef.current = true;
             setStatus("success");
-            onSuccess(verifyData.payment.id);
+            onSuccess({
+              orderId: verifyData.order.id,
+              orderCode: verifyData.order.orderCode ?? verifyData.order.id,
+            });
           } catch (error) {
             const message = error instanceof Error ? error.message : "Payment verification failed";
             setStatus("error");
@@ -160,8 +174,7 @@ export default function PaymentButton({
           contact: "",
         },
         notes: {
-          orderId,
-          paymentId: data.paymentId,
+          checkoutId: checkoutData.checkoutId,
         },
         theme: {
           color: "#00236F",
@@ -197,7 +210,7 @@ export default function PaymentButton({
       setErrorMessage(message);
       onFailure(message);
     }
-  }, [disabled, orderId, mode, razorpayLoaded, onSuccess, onFailure, status]);
+  }, [disabled, orderPayload, mode, razorpayLoaded, onSuccess, onFailure, status]);
 
   const renderButton = () => {
     switch (status) {

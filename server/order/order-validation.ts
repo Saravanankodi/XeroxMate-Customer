@@ -205,6 +205,23 @@ export const verifyPaymentRequestSchema = z.object({
 
 export type VerifyPaymentRequest = z.infer<typeof verifyPaymentRequestSchema>;
 
+export const createCheckoutRequestSchema = z.object({
+  order: createOrderRequestSchema,
+  /** Client intent only; the stored payment method decides the online share. */
+  mode: z.enum(["full", "advance"]).default("full"),
+});
+
+export type CreateCheckoutRequest = z.infer<typeof createCheckoutRequestSchema>;
+
+export const verifyCheckoutRequestSchema = z.object({
+  checkoutId: trimmedString(1, 128),
+  razorpayOrderId: trimmedString(1, 256),
+  razorpayPaymentId: trimmedString(1, 256),
+  razorpaySignature: trimmedString(1, 512),
+});
+
+export type VerifyCheckoutRequest = z.infer<typeof verifyCheckoutRequestSchema>;
+
 export const uploadPresignRequestSchema = z.object({
   fileName: fileNameSchema,
   fileType: uploadMimeTypeSchema,

@@ -1,4 +1,4 @@
-import { FileText, Store, Tag } from "lucide-react";
+import { FileText, Store } from "lucide-react";
 
 type SummaryDocument = {
   fileName: string;
@@ -22,7 +22,6 @@ type PaymentSummaryProps = {
   deliveryAddress?: string;
   paymentScheme?: string;
   operatorInstructions?: string;
-  subsidy?: number;
   platformFee?: number;
 };
 
@@ -43,13 +42,12 @@ export default function PaymentSummary({
   deliveryAddress = "—",
   paymentScheme = "Paid Full (Instant UPI)",
   operatorInstructions = "—",
-  subsidy = 0.04,
   platformFee = 0,
 }: PaymentSummaryProps) {
   const baseCharge = printingCost;
   const subtotal =
     baseCharge + deliveryFee + wrapperFee + platformFee;
-  const total = Math.max(0, subtotal - subsidy);
+  const total = subtotal;
   const files = documents && documents.length > 0 ? documents : null;
   const fileCount = files ? files.length : 1;
 
@@ -206,21 +204,6 @@ export default function PaymentSummary({
           </span>
         </div>
 
-        {subsidy > 0 && (
-          <div className="flex items-center justify-between gap-4">
-            <span className="flex items-center gap-1 text-[#00312C]">
-              <Tag
-                size={13}
-                className="inline-block align-text-bottom"
-              />
-              Campus Student Subsidy
-            </span>
-            <span className="shrink-0 font-bold text-[#00312C]">
-              -{formatINR(subsidy)}
-            </span>
-          </div>
-        )}
-
         <div className="flex items-center justify-between gap-4">
           <span className="text-[#444651]">
             {fulfillmentMode === "Pickup At Shop"
@@ -247,7 +230,7 @@ export default function PaymentSummary({
 
         <div className="flex items-center justify-between gap-4">
           <span className="text-[#444651]">
-            Platform Fee &amp; Integrated GST
+            Platform Fee (4%)
           </span>
           <span className="shrink-0 text-[#444651]">
             {formatINR(platformFee)}

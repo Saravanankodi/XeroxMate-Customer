@@ -49,6 +49,15 @@ function asStringArray(value: unknown) {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 }
 
+function asIsoDateMap(value: unknown) {
+  if (!value || typeof value !== "object") return null;
+  const result: Record<string, string | null> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    result[key] = asIsoDate(entry);
+  }
+  return result;
+}
+
 function toOrderApi(id: string, data: OrderDocData): OrderApi {
   const reviewRaw = data.review && typeof data.review === "object"
     ? (data.review as Record<string, unknown>)
@@ -94,6 +103,11 @@ function toOrderApi(id: string, data: OrderDocData): OrderApi {
       : null,
     idempotencyKey: asString(data.idempotencyKey),
     latestPaymentId: asNullableString(data.latestPaymentId),
+    fulfillmentStep:
+      typeof data.fulfillmentStep === "number" && Number.isFinite(data.fulfillmentStep)
+        ? data.fulfillmentStep
+        : null,
+    fulfillmentTimestamps: asIsoDateMap(data.fulfillmentTimestamps),
     createdAt: asIsoDate(data.createdAt),
     updatedAt: asIsoDate(data.updatedAt),
   };

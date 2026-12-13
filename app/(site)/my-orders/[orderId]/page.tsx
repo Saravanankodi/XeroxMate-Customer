@@ -30,26 +30,46 @@ import {
 const stageByStatus: Record<string, number> = {
   pending_payment: 0,
   payment_failed: 0,
+  placed: 0,
   awaiting_acceptance: 0,
   accepted: 1,
+  confirmed: 1,
   processing: 2,
+  printing: 2,
+  in_progress: 2,
+  ready: 4,
   ready_for_pickup: 4,
   out_for_delivery: 4,
+  handed_over: 5,
+  delivered: 5,
   completed: 5,
+  rejected: 0,
   cancelled: 0,
+  canceled: 0,
 };
 
 const labelByStatus: Record<string, string> = {
   pending_payment: "Awaiting Payment",
   payment_failed: "Payment Failed",
+  placed: "New Order - Placed",
   awaiting_acceptance: "New Order - Awaiting Acceptance",
   accepted: "Accepted - Queued",
+  confirmed: "Confirmed - Queued",
   processing: "Processing - Printing",
+  printing: "Printing in Progress",
+  in_progress: "Printing in Progress",
+  ready: "Ready for Pickup",
   ready_for_pickup: "Ready for Pickup",
   out_for_delivery: "Out for Delivery",
+  handed_over: "Handed Over",
+  delivered: "Delivered",
   completed: "Completed",
+  rejected: "Rejected",
   cancelled: "Cancelled",
+  canceled: "Cancelled",
 };
+
+const INACTIVE_STATUSES = new Set(["rejected", "cancelled", "canceled"]);
 
 const IST_OFFSET = 5.5 * 60 * 60 * 1000;
 
@@ -78,17 +98,17 @@ function formatDate(value?: string) {
   const period = parts.hours24 >= 12 ? "pm" : "am";
   const hours = parts.hours24 % 12 || 12;
 
-  return `${parts.day}//, :: `;
+  return `${parts.day}/${parts.month}/${parts.year}, ${hours}:${parts.minutes} ${period}`;
 }
 
 function formatShortDate(value?: string) {
   const parts = toIstParts(value);
-  if (!parts) return value ?? "Not available";
+  if (!parts) return value ?? "Just now";
 
   const period = parts.hours24 >= 12 ? "pm" : "am";
   const hours = parts.hours24 % 12 || 12;
 
-  return `${parts.day}/ : `;
+  return `${parts.day}/${parts.month}, ${hours}:${parts.minutes} ${period}`;
 }
 
 function formatFileSize(bytes?: number) {
@@ -193,14 +213,27 @@ function OrderDetailsContent() {
     );
   }
 
-  const cancelled = orderData.orderStatus === "cancelled";
-  const currentStage = cancelled
-    ? 0
-    : (stageByStatus[orderData.orderStatus] ?? 0);
-  const reviewUnlocked = currentStage >= 4 && !cancelled;
+  const rawStatus = String(orderData.orderStatus ?? "").toLowerCase();
+  const isInactive = INACTIVE_STATUSES.has(rawStatus);
+  const isCancelled = rawStatus === "cancelled" || rawStatus === "canceled";
+  const isRejected = rawStatus === "rejected";
 
-  const total = orderData.totalAmount;
-  const balance = orderData.balanceDue;
+  const fulfillmentStep =
+    typeof orderData.fulfillmentStep === "number"
+      ? Math.max(0, Math.min(5, orderData.fulfillmentStep))
+      : null;
+
+  const currentStage = isInactive
+    ? 0
+    : (fulfillmentStep ?? stageByStatus[rawStatus] ?? 0);
+  const reviewUnlocked = currentStage >= 4 && !isInactive;
+
+  const total = orderData.totalAmount ?? 0;
+  const balance = orderData.balanceDue ?? 0;
+  const printingCost = orderData.pricing?.printingCost ?? total;
+  const deliveryFee = orderData.pricing?.deliveryFee ?? 0;
+  const wrapperFee = orderData.pricing?.wrapperFee ?? 0;
+  const platformFee = orderData.pricing?.platformFee ?? 0;
   const primaryDoc = documents[0];
 
   const documentName =
@@ -212,13 +245,26 @@ function OrderDetailsContent() {
     orderData.documentCount;
   const documentSize = formatFileSize(primaryDoc?.fileSize);
 
+  const statusLabel = isRejected
+    ? "Rejected"
+    : isCancelled
+      ? "Cancelled"
+      : (labelByStatus[rawStatus] ??
+        "New Order - Awaiting Acceptance");
+
+  const fulfillmentTimestamps = orderData.fulfillmentTimestamps ?? {};
+  const stageKey = String(Math.min(currentStage, 4));
+  const timelineUpdatedAt = formatShortDate(
+    fulfillmentTimestamps[stageKey] ??
+      orderData.updatedAt ??
+      orderData.createdAt ??
+      undefined
+  );
+
   const order: OrderDetails = {
     id: orderData.orderCode || orderData.id,
     createdAt: formatDate(orderData.createdAt ?? undefined),
-    status: cancelled
-      ? "Cancelled"
-      : (labelByStatus[orderData.orderStatus] ??
-        "New Order - Awaiting Acceptance"),
+    status: statusLabel,
     paymentStatus: paymentStatusLabel(orderData.paymentStatus, balance),
     balance,
     total,
@@ -226,9 +272,9 @@ function OrderDetailsContent() {
     documentPages,
     documentSize,
     pickupOtp: orderData.pickupPin ?? "----",
-    shopName: orderData.shop.name || "Print Shop",
-    shopAddress: orderData.shop.address || "Address unavailable",
-    shopPhone: orderData.shop.contactPhone || "",
+    shopName: orderData.shop?.name || "Print Shop",
+    shopAddress: orderData.shop?.address || "Address unavailable",
+    shopPhone: orderData.shop?.contactPhone || "",
     shopRating: 5,
   };
 
@@ -262,7 +308,7 @@ function OrderDetailsContent() {
 
   function handleCallOperator() {
     if (order.shopPhone) {
-      window.location.href = `	el:`;
+      window.location.href = `tel:${order.shopPhone}`;
     }
   }
 
@@ -318,9 +364,7 @@ function OrderDetailsContent() {
           <div className="min-w-0 space-y-4 lg:col-span-8">
             <SpoolerTimeline
               currentStage={currentStage}
-              updatedAt={formatShortDate(
-                orderData.updatedAt ?? orderData.createdAt ?? undefined
-              )}
+              updatedAt={timelineUpdatedAt}
               queuePosition={queuePosition}
             />
 
@@ -334,15 +378,15 @@ function OrderDetailsContent() {
             <PickupTokenCard
               otp={order.pickupOtp}
               orderId={order.id}
-              active={currentStage >= 4 && currentStage < 5 && !cancelled}
+              active={currentStage >= 4 && currentStage < 5 && !isInactive}
             />
 
             <PaymentBreakdown
-              documentCost={orderData.pricing.printingCost}
+              documentCost={printingCost}
               preflightCost={0}
-              convenienceFee={orderData.pricing.platformFee}
-              deliveryFee={orderData.pricing.deliveryFee}
-              wrapperFee={orderData.pricing.wrapperFee}
+              convenienceFee={platformFee}
+              deliveryFee={deliveryFee}
+              wrapperFee={wrapperFee}
               total={order.total}
               amountDue={order.balance}
               paymentStatus={order.paymentStatus}
@@ -364,7 +408,7 @@ function OrderDetailsContent() {
               address={order.shopAddress}
               phone={order.shopPhone}
               rating={order.shopRating}
-              open={!cancelled}
+              open={!isInactive}
               hours="Monday - Sunday 09:00 - 23:00"
               onCallOperator={handleCallOperator}
             />

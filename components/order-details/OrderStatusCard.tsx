@@ -27,39 +27,68 @@ export default function OrderStatusCard({
   const normalizedStatus = status.toLowerCase();
   const canCancel =
     normalizedStatus.includes("awaiting") ||
-    normalizedStatus.includes("processing");
+    normalizedStatus.includes("processing") ||
+    normalizedStatus.includes("printing") ||
+    normalizedStatus.includes("in progress");
 
-  const statusInfo = normalizedStatus.includes("cancel")
+  const statusInfo = normalizedStatus.includes("reject")
     ? {
-        title: "Order cancelled",
-        body: "This order was cancelled and will not be printed. No pickup is required.",
+        title: "Order rejected",
+        body: "The print shop could not accept this order. Any online payment will be refunded.",
       }
-    : normalizedStatus.includes("completed")
+    : normalizedStatus.includes("cancel")
       ? {
-          title: "Order completed",
-          body: "These prints have been collected. Thanks for printing with XeroxMate.",
+          title: "Order cancelled",
+          body: "This order was cancelled and will not be printed. No pickup is required.",
         }
-      : normalizedStatus.includes("ready")
+      : normalizedStatus.includes("completed") ||
+          normalizedStatus.includes("delivered") ||
+          normalizedStatus.includes("handed over")
         ? {
-            title: "Ready for pickup",
-            body: "Your prints are ready. Show your pickup token and OTP at the shop counter.",
+            title: "Order completed",
+            body: "These prints have been collected. Thanks for printing with XeroxMate.",
           }
-        : normalizedStatus.includes("processing")
+        : normalizedStatus.includes("ready")
           ? {
-              title: "Your order is being printed",
-              body: "The print shop has accepted your order and is processing it now.",
+              title: "Ready for pickup",
+              body: "Your prints are ready. Show your pickup token and OTP at the shop counter.",
             }
-          : {
-              title: "Waiting for the print shop to accept your order",
-              body: "Your payload has been verified and synced with the shopkeeper's desktop terminal queue. The operator typically accepts jobs within 2-3 minutes during business hours.",
-            };
+          : normalizedStatus.includes("printing") ||
+              normalizedStatus.includes("processing") ||
+              normalizedStatus.includes("in progress")
+            ? {
+                title: "Your order is being printed",
+                body: "The print shop has accepted your order and is processing it now.",
+              }
+            : {
+                title: "Waiting for the print shop to accept your order",
+                body: "Your payload has been verified and synced with the shopkeeper's desktop terminal queue. The operator typically accepts jobs within 2-3 minutes during business hours.",
+              };
 
-  const statusTone = normalizedStatus.includes("cancel")
+  const isNegative = normalizedStatus.includes("reject") || normalizedStatus.includes("cancel");
+  const isPositive =
+    normalizedStatus.includes("completed") ||
+    normalizedStatus.includes("delivered") ||
+    normalizedStatus.includes("handed over") ||
+    normalizedStatus.includes("ready");
+  const isActive =
+    normalizedStatus.includes("printing") ||
+    normalizedStatus.includes("processing") ||
+    normalizedStatus.includes("in progress");
+
+  const statusTone = isNegative
     ? "border-rose-200 bg-rose-50 text-rose-700"
-    : normalizedStatus.includes("completed") ||
-        normalizedStatus.includes("ready")
+    : isPositive
       ? "border-emerald-200 bg-emerald-50 text-emerald-700"
       : "border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]";
+
+  const statusDot = isNegative
+    ? "bg-rose-500"
+    : isPositive
+      ? "bg-emerald-500"
+      : isActive
+        ? "bg-blue-500"
+        : "bg-[#F59E0B]";
 
   useEffect(() => {
     if (!showConfirm) return;
@@ -124,7 +153,7 @@ export default function OrderStatusCard({
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs leading-4 font-bold ${statusTone}`}
             >
-              <span className="size-2 rounded-full bg-[#F59E0B]" />
+              <span className={`size-2 rounded-full ${statusDot}`} />
               {status}
             </span>
 

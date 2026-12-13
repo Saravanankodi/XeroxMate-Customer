@@ -468,14 +468,25 @@ export type OrderDocument = {
   idempotencyKey: string;
   /** Latest payment record id, if any. */
   latestPaymentId: string | null;
+  /**
+   * Shop-side fulfillment progress (0–5), written by the shop app via
+   * dot-paths. Optional because the customer app may read partial documents.
+   */
+  fulfillmentStep?: number | null;
+  /** Shop-side per-stage timestamps keyed "0".."4". */
+  fulfillmentTimestamps?: Record<string, FirestoreDateField> | null;
   createdAt: FirestoreDateField;
   updatedAt: FirestoreDateField;
 };
 
-export type OrderApi = Omit<OrderDocument, "createdAt" | "updatedAt" | "review"> & {
+export type OrderApi = Omit<
+  OrderDocument,
+  "createdAt" | "updatedAt" | "review" | "fulfillmentTimestamps"
+> & {
   id: string;
   createdAt: ApiDateField;
   updatedAt: ApiDateField;
+  fulfillmentTimestamps?: Record<string, ApiDateField> | null;
   review:
     | (Omit<NonNullable<OrderDocument["review"]>, "createdAt"> & {
         createdAt: ApiDateField;

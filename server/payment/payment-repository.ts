@@ -115,6 +115,13 @@ export async function findPaymentByRazorpayPaymentId(razorpayPaymentId: string) 
   return toPaymentApi(doc.id, doc.data() as PaymentDocData);
 }
 
+export async function getPaymentById(paymentId: string): Promise<PaymentApi | null> {
+  if (!paymentId) return null;
+  const snapshot = await getPaymentRef(paymentId).get();
+  if (!snapshot.exists) return null;
+  return toPaymentApi(snapshot.id, snapshot.data() as PaymentDocData);
+}
+
 export async function findPaymentsForOrder(orderId: string): Promise<PaymentApi[]> {
   const snapshot = await getPaymentsCollection()
     .where("orderId", "==", orderId)
@@ -142,8 +149,9 @@ export async function createPaymentRecord(params: {
   isAdvance: boolean;
   failureReason: string | null;
   method: string | null;
+  razorpayPaymentId?: string | null;
+  razorpaySignature?: string | null;
 }): Promise<PaymentApi> {
-  const db = getAdminDb();
   const paymentRef = getPaymentRef(params.paymentId);
 
   const paymentData = {
@@ -151,8 +159,8 @@ export async function createPaymentRecord(params: {
     customerId: params.customerId,
     gateway: params.gateway,
     razorpayOrderId: params.razorpayOrderId,
-    razorpayPaymentId: null,
-    razorpaySignature: null,
+    razorpayPaymentId: params.razorpayPaymentId ?? null,
+    razorpaySignature: params.razorpaySignature ?? null,
     amount: params.amount,
     amountMinor: params.amountMinor,
     currency: params.currency,

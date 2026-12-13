@@ -27,7 +27,7 @@ type OrderSuccessProps = {
   printingCost?: number;
   deliveryFee?: number;
   wrapperFee?: number;
-  subsidy?: number;
+  platformFee?: number;
   paidOnline?: number;
   onTrackOrder?: () => void;
   onDownloadReceipt?: () => void;
@@ -50,13 +50,13 @@ export default function OrderSuccess({
   printingCost = 1.5,
   deliveryFee = 0,
   wrapperFee = 0,
-  subsidy = 0,
+  platformFee = 0,
   paidOnline = 0,
   onTrackOrder,
   onDownloadReceipt,
 }: OrderSuccessProps) {
   const subtotal = printingCost + deliveryFee + wrapperFee;
-  const total = Math.max(0, subtotal - subsidy);
+  const total = subtotal + platformFee;
   const balance = Math.max(0, total - paidOnline);
 
   const isPaidAtShop =
@@ -164,13 +164,13 @@ export default function OrderSuccess({
             <span className="font-semibold">{money(printingCost)}</span>
           </div>
 
-          {subsidy > 0 && (
+          {platformFee > 0 && (
             <div className="flex items-center justify-between gap-3">
               <span className="text-slate-500">
-                Campus Student Subsidy
+                Platform Fee (4%)
               </span>
-              <span className="font-semibold text-emerald-700">
-                -{money(subsidy)}
+              <span className="font-semibold text-slate-900">
+                {money(platformFee)}
               </span>
             </div>
           )}

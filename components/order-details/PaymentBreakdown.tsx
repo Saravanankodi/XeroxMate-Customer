@@ -100,7 +100,7 @@ export default function PaymentBreakdown({
 
         <div className="flex items-center justify-between gap-3">
           <span className="leading-4 text-[#475569]">
-            Campus Subsidized Convenience Fee
+            Platform Fee (4%)
           </span>
           <span className="leading-4 font-normal text-[#64748B]">
             {money(convenienceFee)}
