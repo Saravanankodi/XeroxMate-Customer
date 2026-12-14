@@ -69,7 +69,7 @@ export function mapApiOrderToPrintOrder(order: OrderApi): PrintOrder {
     shopName: order.shop.name || "Print Shop",
     shopInitials: initials(order.shop.name || "Print Shop"),
     shopAddress: order.shop.address || undefined,
-    rating: 5,
+    rating: (order.shop as { rating?: number }).rating ?? 5,
     location: order.deliveryAddress?.area || order.shop.address || "",
     total: order.totalAmount,
     balanceDue: order.balanceDue,
@@ -84,16 +84,25 @@ export function mapApiOrderToPrintOrder(order: OrderApi): PrintOrder {
   };
 }
 
+export type MyOrdersPage = {
+  orders: OrderApi[];
+  nextCursor: string | null;
+};
+
 export async function fetchMyOrders(params?: {
   limit?: number;
   status?: string;
-}): Promise<OrderApi[]> {
+  cursor?: string;
+  signal?: AbortSignal;
+}): Promise<MyOrdersPage> {
   const search = new URLSearchParams();
   search.set("limit", String(params?.limit ?? 50));
   if (params?.status) search.set("status", params.status);
+  if (params?.cursor) search.set("cursor", params.cursor);
 
   const response = await fetch(`/api/orders/my-orders?${search.toString()}`, {
     cache: "no-store",
+    signal: params?.signal,
   });
   const data = await response.json().catch(() => ({}));
 
@@ -101,7 +110,34 @@ export async function fetchMyOrders(params?: {
     throw new OrdersApiError(data.error || "Unable to load orders.", response.status);
   }
 
-  return (data.orders ?? []) as OrderApi[];
+  return {
+    orders: (data.orders ?? []) as OrderApi[],
+    nextCursor: typeof data.nextCursor === "string" ? data.nextCursor : null,
+  };
+}
+
+/**
+ * Load every page of the customer's orders (capped) so client-side tab counts
+ * and filters are not limited to just the newest page.
+ */
+export async function fetchAllMyOrders(params?: {
+  pageSize?: number;
+  maxPages?: number;
+  signal?: AbortSignal;
+}): Promise<OrderApi[]> {
+  const pageSize = params?.pageSize ?? 50;
+  const maxPages = params?.maxPages ?? 6;
+  const all: OrderApi[] = [];
+  let cursor: string | undefined;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const result = await fetchMyOrders({ limit: pageSize, cursor, signal: params?.signal });
+    all.push(...result.orders);
+    if (!result.nextCursor) break;
+    cursor = result.nextCursor;
+  }
+
+  return all;
 }
 
 export async function fetchOrderDetail(

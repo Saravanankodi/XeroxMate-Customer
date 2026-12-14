@@ -34,10 +34,7 @@ export async function POST(request: Request) {
       input: parsed.data,
     });
 
-    return NextResponse.json(
-      { ok: true, order: result.order, reused: result.reused },
-      { status: result.reused ? 200 : 201 }
-    );
+    return NextResponse.json({ ok: true, order: result.order }, { status: 201 });
   } catch (error) {
     if (error instanceof OrderServiceError) {
       return NextResponse.json(

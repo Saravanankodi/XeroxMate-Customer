@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, CreditCard, Loader2, AlertCircle } from "lucide-react";
 
@@ -16,6 +16,7 @@ import PaymentButton, { type CheckoutSuccess } from "@/components/order/PaymentB
 
 import { DEFAULT_PRINT_SETTINGS, useOrderDraft } from "@/lib/order-draft";
 import { computeOrderAmounts } from "@/lib/pricing";
+import { getOrderErrorMessage } from "@/lib/order-errors";
 import type { CreateOrderRequest } from "@/server/order/order-validation";
 
 function getPaymentLabel(paymentType: PaymentType) {
@@ -49,6 +50,16 @@ function isOnlinePayment(paymentType: PaymentType) {
   return paymentType === "payFull" || paymentType === "payAdvance";
 }
 
+function isPaymentTypeAllowed(
+  paymentType: PaymentType,
+  fulfillment: "pickup" | "delivery"
+) {
+  // Pay-at-shop needs pickup; cash-on-delivery needs delivery.
+  return fulfillment === "delivery"
+    ? paymentType !== "payAtShop"
+    : paymentType !== "CashOnDelivery";
+}
+
 export default function PaymentPage() {
   const router = useRouter();
   const { draft, updateDraft, resetDraft } = useOrderDraft();
@@ -59,9 +70,11 @@ export default function PaymentPage() {
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [placeOrderError, setPlaceOrderError] = useState<string | null>(null);
 
-  // useId is stable across SSR and hydration, unlike Date.now()/Math.random(),
-  // which Next.js rejects when read during the prerender.
-  const idempotencyKey = `idem_id_${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const fulfillment = draft.fulfillment ?? "pickup";
+  // Ignore a stale selection that no longer matches the fulfillment mode.
+  const effectivePaymentType: PaymentType = isPaymentTypeAllowed(paymentType, fulfillment)
+    ? paymentType
+    : "payFull";
 
   const shopName = draft.shopName ?? "Tamil Printers";
   const shopAddress =
@@ -93,33 +106,54 @@ export default function PaymentPage() {
   const fulfillmentMode =
     draft.fulfillment === "delivery" ? "Home Delivery" : "Pickup At Shop";
 
-  const paymentMethod = getPaymentMethod(paymentType);
-  const isOnline = isOnlinePayment(paymentType);
+  const paymentMethod = getPaymentMethod(effectivePaymentType);
+  const isOnline = isOnlinePayment(effectivePaymentType);
   const paidOnline = isOnline
-    ? paymentType === "payAdvance"
+    ? effectivePaymentType === "payAdvance"
       ? total / 2
       : total
     : 0;
   const amountDisplay = `₹${paidOnline.toFixed(2)}`;
 
+  function buildDeliveryAddress(): CreateOrderRequest["deliveryAddress"] {
+    if (draft.fulfillment !== "delivery") return null;
+
+    const line1 = draft.deliveryAddress ?? "";
+    const details = draft.deliveryAddressDetails;
+
+    if (!details) {
+      if (!line1) return null;
+      return {
+        name: "",
+        contactNumber: "",
+        label: "Delivery",
+        building: "",
+        street: "",
+        area: "",
+        city: "",
+        pin: "",
+        line1,
+      };
+    }
+
+    return {
+      name: details.name,
+      contactNumber: details.contactNumber,
+      label: details.label || "Delivery",
+      building: details.building,
+      street: details.street,
+      area: details.area,
+      city: details.city,
+      pin: details.pin,
+      line1,
+    };
+  }
+
   function buildOrderPayload(): CreateOrderRequest {
     return {
       shopId: draft.shopId ?? "",
       fulfillmentMode: draft.fulfillment ?? "pickup",
-      deliveryAddress:
-        draft.fulfillment === "delivery" && draft.deliveryAddress
-          ? {
-              name: "",
-              contactNumber: "",
-              label: "Delivery",
-              building: "",
-              street: "",
-              area: "",
-              city: "",
-              pin: "",
-              line1: draft.deliveryAddress,
-            }
-          : null,
+      deliveryAddress: buildDeliveryAddress(),
       paymentMethod,
       customerNote: operatorNotes,
       documents: draft.documents.map((doc) => ({
@@ -131,7 +165,6 @@ export default function PaymentPage() {
         settings: doc.settings ?? DEFAULT_PRINT_SETTINGS,
         printing: doc.printing ?? undefined,
       })),
-      idempotencyKey,
     };
   }
 
@@ -162,7 +195,7 @@ export default function PaymentPage() {
       const data = await response.json();
 
       if (!response.ok || !data.ok) {
-        throw new Error(data.error || "Failed to place order");
+        throw new Error(getOrderErrorMessage(data, "Unable to place your order."));
       }
 
       handleSuccess({
@@ -203,9 +236,10 @@ export default function PaymentPage() {
             <div className="grid items-start gap-6 lg:grid-cols-[7fr_5fr]">
               <div className="space-y-4">
                 <PaymentMethod
-                  value={paymentType}
+                  value={effectivePaymentType}
                   onChange={setPaymentType}
                   disabled={submitted}
+                  fulfillment={fulfillment}
                 />
 
                 <ShopOperatorNotes
@@ -246,7 +280,7 @@ export default function PaymentPage() {
                   deliveryAddress={
                     draft.fulfillment === "delivery" ? shopAddress : "—"
                   }
-                  paymentScheme={getPaymentLabel(paymentType)}
+                  paymentScheme={getPaymentLabel(effectivePaymentType)}
                   operatorInstructions={operatorNotes || "—"}
                   platformFee={platformFee}
                 />
@@ -265,7 +299,7 @@ export default function PaymentPage() {
                     <div className="sm:flex-1">
                       <PaymentButton
                         orderPayload={buildOrderPayload()}
-                        mode={paymentType === "payAdvance" ? "advance" : "full"}
+                        mode={effectivePaymentType === "payAdvance" ? "advance" : "full"}
                         amountDisplay={amountDisplay}
                         onSuccess={handleSuccess}
                         onFailure={handlePaymentFailure}
@@ -311,7 +345,7 @@ export default function PaymentPage() {
             <OrderSuccess
               orderId={displayOrderId}
               shopName={shopName}
-              paymentLabel={getPaymentLabel(paymentType)}
+              paymentLabel={getPaymentLabel(effectivePaymentType)}
               fileName={fileName}
               pageCount={pageCount}
               printingCost={printingCost}

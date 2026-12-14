@@ -5,9 +5,8 @@ import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { getCustomer } from "@/server/customer/customer-service";
 import {
   cancelOrderForCustomer,
-  createOrderWithDocumentsIdempotent,
+  createOrderWithDocuments,
   decodeOrderCursor,
-  findOrderByIdempotencyKey,
   getOrderByIdForCustomer,
   listOrderDocuments,
   listOrdersForCustomer,
@@ -218,7 +217,7 @@ function getPaymentPolicy(paymentMethod: PaymentMethod, totalAmount: number): {
   balanceDue: number;
   latestPaymentId: null;
 } {
-  // Razorpay is intentionally not implemented in Phase 4.
+  // Online methods start unpaid; the payment verify/webhook flow settles them.
   if (paymentMethod === "razorpay_full" || paymentMethod === "razorpay_advance") {
     return {
       orderStatus: "pending_payment",
@@ -300,7 +299,6 @@ function buildOrderAddress(input: CreateOrderRequest) {
 
 export type CreateOrderResult = {
   order: OrderApi;
-  reused: boolean;
 };
 
 type OrderPricingContext = {
@@ -312,8 +310,7 @@ type OrderPricingContext = {
 
 /**
  * Load the shop/customer, verify uploads and compute authoritative per-document
- * costs and order amounts without persisting anything. Shared by order creation
- * and the pre-payment checkout quote so both use identical pricing.
+ * costs and order amounts without persisting anything.
  */
 async function prepareOrderPricingContext(params: {
   uid: string;
@@ -358,38 +355,14 @@ async function prepareOrderPricingContext(params: {
   return { shop, customer, documentCosts, amounts };
 }
 
-/** Authoritative order totals for a checkout, computed without writing to Firestore. */
-export async function quoteOrderForCustomer(params: {
-  uid: string;
-  input: CreateOrderRequest;
-}): Promise<OrderAmountBreakdown> {
-  const { amounts } = await prepareOrderPricingContext(params);
-  return amounts;
-}
-
 export async function createOrderForCustomer(params: {
   uid: string;
   userName?: string;
   userPhone?: string;
   userEmail?: string;
   input: CreateOrderRequest;
-  /**
-   * When an online payment has already been captured, the caller supplies the
-   * settled payment policy so the order is created directly as paid.
-   */
-  paymentOverride?: {
-    orderStatus: OrderStatus;
-    paymentStatus: PaymentStatus;
-    amountPaid: number;
-    balanceDue: number;
-  };
 }): Promise<CreateOrderResult> {
   const { uid, input } = params;
-
-  const existing = await findOrderByIdempotencyKey(uid, input.idempotencyKey);
-  if (existing) {
-    return { order: existing, reused: true };
-  }
 
   const { shop, customer, documentCosts, amounts } = await prepareOrderPricingContext({
     uid,
@@ -398,9 +371,7 @@ export async function createOrderForCustomer(params: {
 
   const { printingCost, deliveryFee, wrapperFee, discount, platformFee, totalAmount } = amounts;
 
-  const paymentPolicy = params.paymentOverride
-    ? { ...params.paymentOverride, latestPaymentId: null as null }
-    : getPaymentPolicy(input.paymentMethod, totalAmount);
+  const paymentPolicy = getPaymentPolicy(input.paymentMethod, totalAmount);
   const onlinePayment = getOnlinePayableAmount(input.paymentMethod, totalAmount);
   const orderId = generateOrderId();
   const orderCode = formatOrderCode();
@@ -450,7 +421,6 @@ export async function createOrderForCustomer(params: {
     customerNote: input.customerNote.trim(),
     documentCount: input.documents.length,
     review: null,
-    idempotencyKey: input.idempotencyKey,
     latestPaymentId: paymentPolicy.latestPaymentId,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -478,29 +448,14 @@ export async function createOrderForCustomer(params: {
     },
   }));
 
-  let result: { orderId: string; reused: boolean };
-  try {
-    result = await createOrderWithDocumentsIdempotent({
-      customerId: uid,
-      idempotencyKey: input.idempotencyKey,
-      orderId,
-      order,
-      documents,
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message === "ORDER_ALREADY_EXISTS") {
-      const raced = await findOrderByIdempotencyKey(uid, input.idempotencyKey);
-      if (raced) return { order: raced, reused: true };
-      throw new OrderServiceError("ORDER_CREATE_CONFLICT", "Order could not be created. Please retry.", 409);
-    }
-    throw error;
-  }
+  const result = await createOrderWithDocuments({
+    orderId,
+    order,
+    documents,
+  });
 
   const created = await getOrderByIdForCustomer(result.orderId, uid);
-  if (created) return { order: created, reused: result.reused };
-
-  const raced = await findOrderByIdempotencyKey(uid, input.idempotencyKey);
-  if (raced) return { order: raced, reused: true };
+  if (created) return { order: created };
 
   throw new OrderServiceError("ORDER_CREATE_FAILED", "Order was created but could not be loaded.", 500);
 }

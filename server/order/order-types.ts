@@ -464,8 +464,6 @@ export type OrderDocument = {
   documentCount: number;
   /** Optional review submitted by customer after completion. */
   review: OrderReview | null;
-  /** Idempotency key used by create-order endpoint to prevent duplicates. */
-  idempotencyKey: string;
   /** Latest payment record id, if any. */
   latestPaymentId: string | null;
   /**

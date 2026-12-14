@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { Loader2, CheckCircle, AlertCircle, CreditCard } from "lucide-react";
 
 import type { CreateOrderRequest } from "@/server/order/order-validation";
+import { getOrderErrorMessage } from "@/lib/order-errors";
 
 export type CheckoutSuccess = {
   orderId: string;
@@ -79,6 +80,9 @@ export default function PaymentButton({
   const [status, setStatus] = useState<"idle" | "loading" | "processing" | "success" | "error">("idle");
   const statusRef = useRef(status);
   const settledRef = useRef(false);
+  // Keep the created order id across retries so a dismissed/failed payment does
+  // not create duplicate pending orders.
+  const orderIdRef = useRef<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [razorpayLoaded, setRazorpayLoaded] = useState(false);
 
@@ -112,47 +116,64 @@ export default function PaymentButton({
     setErrorMessage(null);
 
     try {
-      // Price the order and open a Razorpay order. No Firestore order exists yet.
-      const checkoutResponse = await fetch("/api/payments/checkout", {
+      // 1) Create the order first. Online orders start as `pending_payment`.
+      let orderId = orderIdRef.current;
+      if (!orderId) {
+        const orderResponse = await fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(orderPayload),
+        });
+        const orderData = await orderResponse.json().catch(() => ({}));
+
+        if (!orderResponse.ok || !orderData.ok || !orderData.order?.id) {
+          throw new Error(getOrderErrorMessage(orderData, "Unable to place your order."));
+        }
+
+        orderId = orderData.order.id as string;
+        orderIdRef.current = orderId;
+      }
+
+      // 2) Open a Razorpay order for the persisted order.
+      const paymentResponse = await fetch("/api/payments/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ order: orderPayload, mode }),
+        body: JSON.stringify({ orderId, mode }),
       });
+      const paymentData = await paymentResponse.json().catch(() => ({}));
 
-      const checkoutData = await checkoutResponse.json();
-
-      if (!checkoutResponse.ok || !checkoutData.ok) {
-        throw new Error(checkoutData.error || "Failed to start checkout");
+      if (!paymentResponse.ok || !paymentData.ok) {
+        throw new Error(getOrderErrorMessage(paymentData, "Failed to start payment."));
       }
 
       setStatus("processing");
 
       const options: RazorpayOptions = {
-        key: checkoutData.keyId,
-        amount: checkoutData.amountMinor,
-        currency: checkoutData.currency,
+        key: paymentData.keyId,
+        amount: paymentData.amountMinor,
+        currency: paymentData.currency,
         name: "Xeroxmate",
         description: mode === "full" ? "Full Payment" : "Advance Payment (50%)",
-        order_id: checkoutData.razorpayOrderId,
+        order_id: paymentData.razorpayOrderId,
         handler: async (response: RazorpayResponse) => {
           setStatus("processing");
           try {
-            // Verify the signature, then create and settle the order server-side.
-            const verifyResponse = await fetch("/api/payments/verify-checkout", {
+            // 3) Verify the signature and settle the order server-side.
+            const verifyResponse = await fetch("/api/payments/verify", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                checkoutId: checkoutData.checkoutId,
+                orderId,
                 razorpayOrderId: response.razorpay_order_id,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature,
               }),
             });
 
-            const verifyData = await verifyResponse.json();
+            const verifyData = await verifyResponse.json().catch(() => ({}));
 
             if (!verifyResponse.ok || !verifyData.ok) {
-              throw new Error(verifyData.error || "Payment verification failed");
+              throw new Error(getOrderErrorMessage(verifyData, "Payment verification failed."));
             }
 
             settledRef.current = true;
@@ -174,7 +195,7 @@ export default function PaymentButton({
           contact: "",
         },
         notes: {
-          checkoutId: checkoutData.checkoutId,
+          orderId,
         },
         theme: {
           color: "#00236F",

@@ -6,6 +6,7 @@ import type {
   PrintEstimate,
   PrintingSelection,
 } from "@/server/printing/types";
+import type { CustomerAddress } from "@/types/customer";
 
 export type PrintSettings = {
   paper: string;
@@ -69,7 +70,10 @@ export type OrderDraft = {
   shopName?: string;
   shopAddress?: string;
   fulfillment?: FulfillmentMode;
+  /** Human-readable delivery address for display. */
   deliveryAddress?: string;
+  /** Structured delivery address snapshot used to build the order payload. */
+  deliveryAddressDetails?: CustomerAddress | null;
   wrapper: boolean;
   deliveryFee: number;
   wrapperFee: number;

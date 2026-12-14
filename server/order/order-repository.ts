@@ -23,8 +23,6 @@ import type {
   ServiceLine,
 } from "@/server/printing/types";
 
-const ORDER_IDEMPOTENCY_COLLECTION = "orderIdempotency";
-
 type OrderDocData = Record<string, unknown>;
 
 function asString(value: unknown) {
@@ -101,7 +99,6 @@ function toOrderApi(id: string, data: OrderDocData): OrderApi {
           createdAt: asIsoDate(reviewRaw.createdAt),
         }
       : null,
-    idempotencyKey: asString(data.idempotencyKey),
     latestPaymentId: asNullableString(data.latestPaymentId),
     fulfillmentStep:
       typeof data.fulfillmentStep === "number" && Number.isFinite(data.fulfillmentStep)
@@ -243,20 +240,6 @@ export function getOrderDocumentsCollection(orderId: string) {
   return getOrderRef(orderId).collection(ORDER_DOCUMENTS_SUBCOLLECTION);
 }
 
-export async function findOrderByIdempotencyKey(customerId: string, idempotencyKey: string) {
-  const idemSnap = await getAdminDb()
-    .collection(ORDER_IDEMPOTENCY_COLLECTION)
-    .doc(idempotencyDocId(customerId, idempotencyKey))
-    .get();
-  if (!idemSnap.exists) return null;
-
-  const data = idemSnap.data() as Record<string, unknown> | undefined;
-  const orderId = typeof data?.orderId === "string" ? data.orderId : null;
-  if (!orderId) return null;
-
-  return getOrderByIdForCustomer(orderId, customerId);
-}
-
 export async function getOrderByIdForCustomer(orderId: string, customerId: string) {
   const snapshot = await getOrderRef(orderId).get();
   if (!snapshot.exists) return null;
@@ -321,13 +304,7 @@ export async function listOrdersForCustomer(params: {
   return { orders: page, nextCursor };
 }
 
-function idempotencyDocId(customerId: string, idempotencyKey: string) {
-  return `${customerId}__${idempotencyKey}`;
-}
-
-export async function createOrderWithDocumentsIdempotent(params: {
-  customerId: string;
-  idempotencyKey: string;
+export async function createOrderWithDocuments(params: {
   orderId: string;
   order: Omit<OrderDocument, "createdAt" | "updatedAt"> & {
     createdAt: FieldValue;
@@ -340,27 +317,12 @@ export async function createOrderWithDocumentsIdempotent(params: {
       updatedAt: FieldValue;
     };
   }>;
-}): Promise<{ orderId: string; reused: boolean }> {
+}): Promise<{ orderId: string }> {
   const db = getAdminDb();
   const orderRef = getOrderRef(params.orderId);
-  const idempotencyRef = db.collection(ORDER_IDEMPOTENCY_COLLECTION).doc(
-    idempotencyDocId(params.customerId, params.idempotencyKey)
-  );
 
   return db.runTransaction(async (tx) => {
-    const [existingIdempotency, existingOrder] = await Promise.all([
-      tx.get(idempotencyRef),
-      tx.get(orderRef),
-    ]);
-
-    if (existingIdempotency.exists) {
-      const data = existingIdempotency.data() as Record<string, unknown> | undefined;
-      const existingOrderId = typeof data?.orderId === "string" ? data.orderId : null;
-      if (existingOrderId) {
-        return { orderId: existingOrderId, reused: true };
-      }
-    }
-
+    const existingOrder = await tx.get(orderRef);
     if (existingOrder.exists) {
       throw new Error("ORDER_ALREADY_EXISTS");
     }
@@ -369,14 +331,8 @@ export async function createOrderWithDocumentsIdempotent(params: {
     for (const doc of params.documents) {
       tx.set(getOrderDocumentsCollection(params.orderId).doc(doc.id), doc.data);
     }
-    tx.set(idempotencyRef, {
-      customerId: params.customerId,
-      idempotencyKey: params.idempotencyKey,
-      orderId: params.orderId,
-      createdAt: FieldValue.serverTimestamp(),
-    });
 
-    return { orderId: params.orderId, reused: false };
+    return { orderId: params.orderId };
   });
 }
 

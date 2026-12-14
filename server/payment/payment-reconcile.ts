@@ -7,7 +7,7 @@ import { findPaymentsForOrder } from "@/server/payment/payment-repository";
 
 /**
  * Recompute the paid/balance state of an order from its captured payments.
- * Shared by the post-verify flow, the webhook fallback and checkout finalize.
+ * Shared by the post-verify flow and the webhook fallback.
  */
 export async function reconcileOrderPayment(orderId: string, paymentId: string): Promise<void> {
   const db = getAdminDb();
@@ -18,13 +18,22 @@ export async function reconcileOrderPayment(orderId: string, paymentId: string):
   const totalPaid = capturedPayments.reduce((sum, p) => sum + p.amount, 0);
 
   const orderSnap = await orderRef.get();
-  const totalAmount = (orderSnap.data()?.totalAmount as number) ?? 0;
+  const orderData = orderSnap.data() ?? {};
+  const totalAmount = (orderData.totalAmount as number) ?? 0;
+  const orderStatus = orderData.orderStatus as string | undefined;
 
-  await orderRef.update({
+  const update: Record<string, unknown> = {
     amountPaid: totalPaid,
     balanceDue: Math.max(0, totalAmount - totalPaid),
     paymentStatus: totalPaid >= totalAmount ? "captured" : "partially_paid",
     latestPaymentId: paymentId,
     updatedAt: FieldValue.serverTimestamp(),
-  });
+  };
+
+  // A captured payment moves a new online order into the shop's queue.
+  if (totalPaid > 0 && orderStatus === "pending_payment") {
+    update.orderStatus = "awaiting_acceptance";
+  }
+
+  await orderRef.update(update);
 }

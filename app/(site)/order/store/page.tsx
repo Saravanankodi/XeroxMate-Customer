@@ -18,6 +18,7 @@ import {
 import { buildPrintingSelection } from "@/lib/printing-options";
 import type { PrintEstimate } from "@/server/printing/types";
 import type { FulfillmentMode, PrintShopApi } from "@/types/shop";
+import type { CustomerAddress } from "@/types/customer";
 
 const WRAPPER_FEE = 5;
 
@@ -283,6 +284,7 @@ export default function StoreSelectionPage() {
   function handleFulfillmentConfirm(details: {
     fulfillment: FulfillmentMode;
     deliveryAddress: string;
+    address: CustomerAddress | null;
     wrapper: boolean;
   }) {
     if (!selectedShop) return;
@@ -297,6 +299,7 @@ export default function StoreSelectionPage() {
       shopAddress: selectedShop.address,
       fulfillment: details.fulfillment,
       deliveryAddress: details.deliveryAddress,
+      deliveryAddressDetails: details.address,
       wrapper: details.wrapper,
       deliveryFee:
         details.fulfillment === "delivery" ? selectedShop.pricing.deliveryFee : 0,

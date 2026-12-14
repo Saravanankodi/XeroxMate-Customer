@@ -38,6 +38,7 @@ type FulfillmentModalProps = {
   onConfirm: (details: {
     fulfillment: FulfillmentMode;
     deliveryAddress: string;
+    address: CustomerAddress | null;
     wrapper: boolean;
   }) => void;
 };
@@ -192,6 +193,7 @@ export default function FulfillmentModal({
         fulfillment === "delivery" && selectedAddress
           ? formatAddress(selectedAddress)
           : "",
+      address: fulfillment === "delivery" ? selectedAddress : null,
       wrapper,
     });
   }

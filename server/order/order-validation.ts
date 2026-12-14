@@ -78,7 +78,7 @@ export const printSettingsSchema = z.object({
 });
 
 export const orderAddressSnapshotSchema = z.object({
-  name: trimmedString(1, 120).default(""),
+  name: z.string().trim().max(120).default(""),
   contactNumber: z.string().trim().max(20).default(""),
   label: trimmedString(1, 40).default("Delivery"),
   building: z.string().trim().max(240).default(""),
@@ -115,11 +115,6 @@ export const createOrderRequestSchema = z
     paymentMethod: paymentMethodSchema,
     customerNote: z.string().trim().max(500).default(""),
     documents: z.array(createOrderDocumentSchema).min(1).max(20),
-    /**
-     * Client-generated idempotency key for create-order retries.
-     * Server stores it on the order and rejects/reuses duplicates as appropriate.
-     */
-    idempotencyKey: z.string().trim().min(8).max(128),
   })
   .superRefine((value, ctx) => {
     if (value.fulfillmentMode === "delivery" && !value.deliveryAddress) {
@@ -204,23 +199,6 @@ export const verifyPaymentRequestSchema = z.object({
 });
 
 export type VerifyPaymentRequest = z.infer<typeof verifyPaymentRequestSchema>;
-
-export const createCheckoutRequestSchema = z.object({
-  order: createOrderRequestSchema,
-  /** Client intent only; the stored payment method decides the online share. */
-  mode: z.enum(["full", "advance"]).default("full"),
-});
-
-export type CreateCheckoutRequest = z.infer<typeof createCheckoutRequestSchema>;
-
-export const verifyCheckoutRequestSchema = z.object({
-  checkoutId: trimmedString(1, 128),
-  razorpayOrderId: trimmedString(1, 256),
-  razorpayPaymentId: trimmedString(1, 256),
-  razorpaySignature: trimmedString(1, 512),
-});
-
-export type VerifyCheckoutRequest = z.infer<typeof verifyCheckoutRequestSchema>;
 
 export const uploadPresignRequestSchema = z.object({
   fileName: fileNameSchema,

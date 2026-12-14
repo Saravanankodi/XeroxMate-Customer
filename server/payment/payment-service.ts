@@ -22,8 +22,6 @@ import {
   updatePaymentRecord,
   updateWebhookEvent,
 } from "@/server/payment/payment-repository";
-import { findCheckoutByRazorpayOrderId, updateCheckout } from "@/server/payment/checkout-repository";
-import { finalizeCheckoutFromWebhook } from "@/server/payment/checkout-service";
 import { reconcileOrderPayment } from "@/server/payment/payment-reconcile";
 import {
   createRazorpayOrder,
@@ -364,33 +362,6 @@ async function handleWebhookEventType(params: {
 
   const payment = await findPaymentByRazorpayOrderId(razorpayOrderId);
   if (!payment) {
-    // With post-payment order creation, a customer who closes the tab before
-    // client-side verification leaves no payment record yet. Let the webhook
-    // finalize the checkout and create the order.
-    const checkout = await findCheckoutByRazorpayOrderId(razorpayOrderId);
-    if (checkout) {
-      if (params.eventType === "payment.captured") {
-        await finalizeCheckoutFromWebhook({
-          razorpayOrderId,
-          razorpayPaymentId,
-          method: (paymentEntity?.method as string | undefined) ?? null,
-        });
-        return;
-      }
-      if (params.eventType === "payment.failed") {
-        const failureReason = (paymentEntity?.error_description as string) ?? "Payment failed";
-        await updateCheckout(checkout.id, {
-          status: "failed",
-          failureReason,
-          razorpayPaymentId,
-        });
-        return;
-      }
-      if (params.eventType === "payment.authorized") {
-        await updateCheckout(checkout.id, { razorpayPaymentId });
-        return;
-      }
-    }
     throw new Error(`Payment not found for Razorpay order: ${razorpayOrderId}`);
   }
 

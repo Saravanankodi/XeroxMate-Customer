@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import PageHeading from "@/components/my-orders/PageHeading";
 import { OrderTab, PrintOrder } from "@/types/order";
@@ -9,7 +9,7 @@ import OrderCard from "@/components/my-orders/OrderCard";
 import {
   OrdersApiError,
   cancelOrderApi,
-  fetchMyOrders,
+  fetchAllMyOrders,
   mapApiOrderToPrintOrder,
 } from "@/lib/orders-api";
 
@@ -18,12 +18,10 @@ function isActive(order: PrintOrder) {
 }
 
 function isCancelable(order: PrintOrder) {
-  return [
-    "pending_payment",
-    "awaiting_acceptance",
-    "accepted",
-    "payment_failed",
-  ].includes(order.status);
+  // Must match the server's CUSTOMER_CANCELLABLE_ORDER_STATUSES.
+  return ["pending_payment", "awaiting_acceptance", "payment_failed"].includes(
+    order.status
+  );
 }
 
 export default function MyOrdersPage() {
@@ -35,36 +33,45 @@ export default function MyOrdersPage() {
   const [search, setSearch] = useState("");
   const [dateRange, setDateRange] = useState("30");
   const [sortOrder, setSortOrder] = useState("newest");
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
+    let controller: AbortController | null = null;
 
     async function loadOrders() {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      controller = new AbortController();
+
       try {
-        const apiOrders = await fetchMyOrders({ limit: 50 });
+        const apiOrders = await fetchAllMyOrders({ signal: controller.signal });
         if (!cancelled) {
           setOrders(apiOrders.map(mapApiOrderToPrintOrder));
           setError(null);
         }
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || (err instanceof Error && err.name === "AbortError")) return;
         if (err instanceof OrdersApiError && err.status === 401) {
           setError("Please sign in to view your orders.");
         } else {
           setError(err instanceof Error ? err.message : "Unable to load orders.");
         }
       } finally {
+        inFlightRef.current = false;
         if (!cancelled) setLoading(false);
       }
     }
 
     void loadOrders();
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void loadOrders();
     }, 5000);
 
     return () => {
       cancelled = true;
+      controller?.abort();
       clearInterval(interval);
     };
   }, [refreshKey]);

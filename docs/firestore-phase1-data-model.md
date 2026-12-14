@@ -156,7 +156,6 @@ Purpose: order header and authoritative order state.
 | `customerNote` | string | Note for operator. |
 | `documentCount` | number | Attached docs count. |
 | `review` | object \| null | `{rating, comment, createdAt}` after eligible completion. |
-| `idempotencyKey` | string | Create-order dedupe key. |
 | `latestPaymentId` | string \| null | Latest payment attempt. |
 | `createdAt` | Timestamp | Server-set. |
 | `updatedAt` | Timestamp | Server-set. |
