@@ -564,3 +564,22 @@ export type WebhookEventApi = Omit<
   receivedAt: ApiDateField;
   processedAt: ApiDateField;
 };
+
+// Collection constant
+export const REVIEWS_COLLECTION = "reviews" as const;
+
+// Review Firestore document
+export type ReviewDocument = {
+  orderId: string;
+  customerId: string;
+  shopId: string;
+  rating: number;
+  comment: string;
+  createdAt: FirestoreDateField;
+};
+
+// Review API response
+export type ReviewApi = Omit<ReviewDocument, "createdAt"> & {
+  id: string;
+  createdAt: ApiDateField;
+};

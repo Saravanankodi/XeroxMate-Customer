@@ -155,6 +155,7 @@ function OrderDetailsContent() {
         if (cancelled) return;
         setOrderData(result.order);
         setDocuments(result.documents);
+        setReviewSubmitted(Boolean(result.order.review));
         setError(null);
       } catch (err) {
         if (cancelled) return;
@@ -226,7 +227,7 @@ function OrderDetailsContent() {
   const currentStage = isInactive
     ? 0
     : (fulfillmentStep ?? stageByStatus[rawStatus] ?? 0);
-  const reviewUnlocked = currentStage >= 4 && !isInactive;
+ const reviewUnlocked = rawStatus === "completed";
 
   const total = orderData.totalAmount ?? 0;
   const balance = orderData.balanceDue ?? 0;
@@ -311,10 +312,38 @@ function OrderDetailsContent() {
       window.location.href = `tel:${order.shopPhone}`;
     }
   }
+async function handleReview(review: {
+  rating: number;
+  feedback: string;
+}) {
+  try {
+    const response = await fetch("/api/reviews", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        orderId,
+        rating: review.rating,
+        comment: review.feedback,
+      }),
+    });
 
-  function handleReview() {
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        result.message || "Unable to submit review."
+      );
+    }
+
     setReviewSubmitted(true);
+    
+  } catch (error) {
+    console.error("Review submission failed:", error);
+    throw error;
   }
+}
 
   return (
     <div className="flex flex-1 flex-col bg-[#FAF8FF] text-slate-800">
