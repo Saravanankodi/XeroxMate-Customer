@@ -9,7 +9,12 @@ import StoreSearch from "@/components/order/StoreSearch";
 import StoreCard from "@/components/order/StoreCard";
 import OrderSummary from "@/components/order/OrderSummary";
 import FulfillmentModal from "@/components/order/FulfillmentModal";
-import { useOrderDraft, DEFAULT_PRINT_SETTINGS, updateDocumentPrinting } from "@/lib/order-draft";
+import {
+  useOrderDraft,
+  DEFAULT_PRINT_SETTINGS,
+  updateDocumentPrinting,
+  type UploadedDocumentDraft,
+} from "@/lib/order-draft";
 import { buildPrintingSelection } from "@/lib/printing-options";
 import type { PrintEstimate } from "@/server/printing/types";
 import type { FulfillmentMode, PrintShopApi } from "@/types/shop";
@@ -28,6 +33,30 @@ function isDuplexMode(sides?: string) {
 
 function roundMoney(amount: number) {
   return Math.round((amount + Number.EPSILON) * 100) / 100;
+}
+
+function estimatePrintCostForShop(
+  shop: PrintShopApi,
+  documents: UploadedDocumentDraft[]
+) {
+  const { basePrintCostPerPage, colorSurchargePerPage, duplexSurchargePerPage } =
+    shop.pricing;
+
+  return roundMoney(
+    documents.reduce((sum, doc) => {
+      if (doc.paperPreview && doc.pricedShopId === shop.id) {
+        return sum + doc.paperPreview.totalCost;
+      }
+      // Fallback while a server price is pending, or when a document could not
+      // be analyzed (server then prices it with the shop's per-page rates).
+      const pages = doc.pageCount ?? 0;
+      const quantity = doc.settings?.quantity ?? 1;
+      const color = isColorMode(doc.settings?.color) ? colorSurchargePerPage : 0;
+      const duplex = isDuplexMode(doc.settings?.sides) ? duplexSurchargePerPage : 0;
+      const perPage = Math.max(0, basePrintCostPerPage + color + duplex);
+      return sum + perPage * pages * quantity;
+    }, 0)
+  );
 }
 
 type ShopsApiResponse = {
@@ -220,24 +249,7 @@ export default function StoreSelectionPage() {
 
   const estimatedPrintCost = useMemo(() => {
     if (!selectedShop) return 0;
-    const { basePrintCostPerPage, colorSurchargePerPage, duplexSurchargePerPage } =
-      selectedShop.pricing;
-
-    return roundMoney(
-      draft.documents.reduce((sum, doc) => {
-        if (doc.paperPreview && doc.pricedShopId === selectedShop.id) {
-          return sum + doc.paperPreview.totalCost;
-        }
-        // Fallback while a server price is pending, or when a document could not
-        // be analyzed (server then prices it with the shop's per-page rates).
-        const pages = doc.pageCount ?? 0;
-        const quantity = doc.settings?.quantity ?? 1;
-        const color = isColorMode(doc.settings?.color) ? colorSurchargePerPage : 0;
-        const duplex = isDuplexMode(doc.settings?.sides) ? duplexSurchargePerPage : 0;
-        const perPage = Math.max(0, basePrintCostPerPage + color + duplex);
-        return sum + perPage * pages * quantity;
-      }, 0)
-    );
+    return estimatePrintCostForShop(selectedShop, draft.documents);
   }, [selectedShop, draft.documents]);
 
   const pricingReady = useMemo(() => {
@@ -381,6 +393,7 @@ export default function StoreSelectionPage() {
                     key={shop.id}
                     shop={shop}
                     selected={selectedShop?.id === shop.id}
+                    estimatedTotal={estimatePrintCostForShop(shop, draft.documents)}
                     onSelect={handleShopSelect}
                   />
                 ))}

@@ -15,12 +15,14 @@ import {
 type StoreCardProps = {
   shop: PrintShopApi;
   selected: boolean;
+  estimatedTotal: number;
   onSelect: (shop: PrintShopApi) => void;
 };
 
 export default function StoreCard({
   shop,
   selected,
+  estimatedTotal,
   onSelect,
 }: StoreCardProps) {
   function selectShop() {
@@ -133,7 +135,7 @@ export default function StoreCard({
             ESTIMATED TOTAL
           </p>
           <p className="text-sm sm:text-sm font-extrabold text-blue-950">
-            ₹{shop.printCost.toFixed(2)}
+            ₹{estimatedTotal.toFixed(2)}
           </p>
         </div>
       </div>

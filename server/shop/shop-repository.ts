@@ -2,7 +2,10 @@ import "server-only";
 
 import { Timestamp } from "firebase-admin/firestore";
 
-import { SHOPS_COLLECTION } from "@/server/order/order-types";
+import {
+  REVIEWS_COLLECTION,
+  SHOPS_COLLECTION,
+} from "@/server/order/order-types";
 import { getAdminDb } from "@/server/firebase/admin";
 import {
   findPaperPriceEntry,
@@ -147,10 +150,48 @@ function derivePricing(
   };
 }
 
+type RatingAggregate = { sum: number; count: number };
+
+function aggregateRatings(
+  reviewDocs: Array<{ data: () => ShopDocumentData }>
+): Map<string, RatingAggregate> {
+  const ratings = new Map<string, RatingAggregate>();
+
+  for (const doc of reviewDocs) {
+    const data = doc.data();
+    const shopId = pickFirstString(data.shopId);
+    const rating = asNumber(data.rating, 0);
+    if (!shopId || rating <= 0) continue;
+
+    const aggregate = ratings.get(shopId) ?? { sum: 0, count: 0 };
+    aggregate.sum += rating;
+    aggregate.count += 1;
+    ratings.set(shopId, aggregate);
+  }
+
+  return ratings;
+}
+
+async function loadShopRatings(): Promise<Map<string, RatingAggregate>> {
+  const db = getAdminDb();
+  const snapshot = await db.collection(REVIEWS_COLLECTION).get();
+  return aggregateRatings(snapshot.docs);
+}
+
+async function loadShopRating(shopId: string): Promise<Map<string, RatingAggregate>> {
+  const db = getAdminDb();
+  const snapshot = await db
+    .collection(REVIEWS_COLLECTION)
+    .where("shopId", "==", shopId)
+    .get();
+  return aggregateRatings(snapshot.docs);
+}
+
 function toShop(
   id: string,
   data: ShopDocumentData,
-  config: ShopPricingConfig
+  config: ShopPricingConfig,
+  ratings: Map<string, RatingAggregate> = new Map()
 ): PrintShopApi {
   const shopInfo = getMap(data, "shopInfo");
   const fulfillment = getMap(data, "fulfillment");
@@ -167,8 +208,18 @@ function toShop(
   if (modes.length === 0) modes.push("pickup");
 
   const isActive = isShopActive(data);
-  const reviewCount = Math.max(0, Math.floor(asNumber(data.reviewCount ?? data.reviews, 0)));
   const name = pickFirstString(shopInfo.name, data.name, "Print Shop");
+
+  const aggregate = ratings.get(id);
+  const storedReviewCount = Math.max(
+    0,
+    Math.floor(asNumber(data.reviewCount ?? data.reviews, 0))
+  );
+  const reviewCount = aggregate?.count ?? storedReviewCount;
+  const rating =
+    aggregate && aggregate.count > 0
+      ? aggregate.sum / aggregate.count
+      : asNumber(data.rating, 0);
 
   return {
     id,
@@ -179,7 +230,7 @@ function toShop(
     isActive,
     open: isActive,
     distance: pickFirstString(data.distance, "Nearby"),
-    rating: asNumber(data.rating, 0),
+    rating,
     reviews: reviewCount,
     reviewCount,
     openingHours: formatOpeningHours(openingHours) || asString(data.openingHours),
@@ -192,21 +243,33 @@ function toShop(
   };
 }
 
-async function loadShop(shopId: string, data: ShopDocumentData): Promise<PrintShopApi> {
-  const config = await getShopPricingConfig(shopId);
-  return toShop(shopId, data, config);
+async function loadShop(
+  shopId: string,
+  data: ShopDocumentData,
+  ratings?: Map<string, RatingAggregate>
+): Promise<PrintShopApi> {
+  const [config, resolvedRatings] = await Promise.all([
+    getShopPricingConfig(shopId),
+    ratings ? Promise.resolve(ratings) : loadShopRating(shopId),
+  ]);
+  return toShop(shopId, data, config, resolvedRatings);
 }
 
 export async function listActiveShops(): Promise<PrintShopApi[]> {
   const db = getAdminDb();
-  const snapshot = await db.collection(SHOPS_COLLECTION).get();
+  const [snapshot, ratings] = await Promise.all([
+    db.collection(SHOPS_COLLECTION).get(),
+    loadShopRatings(),
+  ]);
 
   const activeDocs = snapshot.docs.filter((doc) =>
     isShopActive((doc.data() ?? {}) as ShopDocumentData)
   );
 
   const shops = await Promise.all(
-    activeDocs.map(async (doc) => loadShop(doc.id, (doc.data() ?? {}) as ShopDocumentData))
+    activeDocs.map(async (doc) =>
+      loadShop(doc.id, (doc.data() ?? {}) as ShopDocumentData, ratings)
+    )
   );
 
   return shops.sort((a, b) => a.name.localeCompare(b.name));

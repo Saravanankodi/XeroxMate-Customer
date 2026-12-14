@@ -54,12 +54,9 @@ function roundMoney(amount: number) {
   return Math.round((amount + Number.EPSILON) * 100) / 100;
 }
 
-function formatOrderCode(date = new Date()) {
-  const y = date.getUTCFullYear();
-  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const d = String(date.getUTCDate()).padStart(2, "0");
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
-  return `XM-${y}${m}${d}-${suffix}`;
+function formatOrderCode() {
+  const suffix = randomBytes(4).toString("hex").toUpperCase();
+  return `XM-${suffix}`;
 }
 
 function generatePickupPin() {
