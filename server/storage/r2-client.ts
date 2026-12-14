@@ -34,6 +34,10 @@ export function getR2Client(): S3Client {
       secretAccessKey: requiredEnv("R2_SECRET_ACCESS_KEY"),
     },
     forcePathStyle: true,
+    // Avoid baking an empty-body checksum into presigned PUT URLs; the
+    // browser uploads the real file body and its checksum will differ.
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
   });
 
   return r2Client;
