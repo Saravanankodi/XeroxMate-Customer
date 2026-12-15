@@ -60,13 +60,25 @@ function isPaymentTypeAllowed(
     : paymentType !== "CashOnDelivery";
 }
 
+type SuccessSnapshot = {
+  order: CheckoutSuccess;
+  shopName: string;
+  paymentLabel: string;
+  fileName: string;
+  pageCount: number;
+  printingCost: number;
+  deliveryFee: number;
+  wrapperFee: number;
+  platformFee: number;
+  paidOnline: number;
+};
+
 export default function PaymentPage() {
   const router = useRouter();
   const { draft, updateDraft, resetDraft } = useOrderDraft();
 
   const [paymentType, setPaymentType] = useState<PaymentType>("payFull");
-  const [submitted, setSubmitted] = useState(false);
-  const [completedOrder, setCompletedOrder] = useState<CheckoutSuccess | null>(null);
+  const [success, setSuccess] = useState<SuccessSnapshot | null>(null);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [placeOrderError, setPlaceOrderError] = useState<string | null>(null);
 
@@ -169,8 +181,21 @@ export default function PaymentPage() {
   }
 
   function handleSuccess(result: CheckoutSuccess) {
-    setCompletedOrder(result);
-    setSubmitted(true);
+    // Snapshot for the receipt, then clear the draft so a new order cannot
+    // reuse old draft data or a stale success screen.
+    setSuccess({
+      order: result,
+      shopName,
+      paymentLabel: getPaymentLabel(effectivePaymentType),
+      fileName,
+      pageCount,
+      printingCost,
+      deliveryFee,
+      wrapperFee,
+      platformFee,
+      paidOnline,
+    });
+    resetDraft();
   }
 
   function handlePaymentFailure(error: string) {
@@ -178,7 +203,7 @@ export default function PaymentPage() {
   }
 
   async function placeOfflineOrder() {
-    if (submitted || isPlacingOrder) return;
+    if (success || isPlacingOrder) return;
 
     setIsPlacingOrder(true);
     setPlaceOrderError(null);
@@ -210,12 +235,13 @@ export default function PaymentPage() {
     }
   }
 
-  const displayOrderId = completedOrder?.orderCode ?? completedOrder?.orderId ?? "";
+  const displayOrderId = success?.order.orderCode ?? success?.order.orderId ?? "";
+  const showSuccess = success !== null && draft.documents.length === 0;
 
   return (
     <div className="flex flex-1 flex-col bg-[#FAF8FF] text-[#131B2E]">
       <main className="mx-auto w-full max-w-screen flex-1 px-4 py-5 sm:px-6 lg:px-8">
-        {!submitted && (
+        {!showSuccess && (
           <>
             <section className="sm:mb-5 mb-2 flex flex-col justify-between gap-2 sm:gap-4 rounded-xl sm:border-b border-[rgba(226,232,240,0.8)] sm:bg-white px-3 py-2 sm:px-5 sm:py-4 sm:shadow-[0px_1px_2px_rgba(0,0,0,0.05)] md:flex-row md:items-center">
               <div className="flex items-center gap-3">
@@ -235,12 +261,12 @@ export default function PaymentPage() {
 
             <div className="grid items-start gap-6 lg:grid-cols-[7fr_5fr]">
               <div className="space-y-4">
-                <PaymentMethod
-                  value={effectivePaymentType}
-                  onChange={setPaymentType}
-                  disabled={submitted}
-                  fulfillment={fulfillment}
-                />
+                  <PaymentMethod
+                    value={effectivePaymentType}
+                    onChange={setPaymentType}
+                    disabled={Boolean(success)}
+                    fulfillment={fulfillment}
+                  />
 
                 <ShopOperatorNotes
                   value={operatorNotes}
@@ -309,7 +335,7 @@ export default function PaymentPage() {
                     <button
                       type="button"
                       onClick={placeOfflineOrder}
-                      disabled={submitted || isPlacingOrder}
+                      disabled={Boolean(success) || isPlacingOrder}
                       className="inline-flex sm:flex-1 items-center justify-center gap-2 rounded-xl bg-[#00236F] sm:px-6 px-3 py-2 font-heading text-base font-semibold leading-4 text-white shadow-[0px_4px_6px_rgba(0,35,111,0.2)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {isPlacingOrder ? (
@@ -340,25 +366,23 @@ export default function PaymentPage() {
           </>
         )}
 
-        {submitted && completedOrder && (
+        {showSuccess && success && (
           <div className="">
             <OrderSuccess
               orderId={displayOrderId}
-              shopName={shopName}
-              paymentLabel={getPaymentLabel(effectivePaymentType)}
-              fileName={fileName}
-              pageCount={pageCount}
-              printingCost={printingCost}
-              deliveryFee={deliveryFee}
-              wrapperFee={wrapperFee}
-              platformFee={platformFee}
-              paidOnline={paidOnline}
+              shopName={success.shopName}
+              paymentLabel={success.paymentLabel}
+              fileName={success.fileName}
+              pageCount={success.pageCount}
+              printingCost={success.printingCost}
+              deliveryFee={success.deliveryFee}
+              wrapperFee={success.wrapperFee}
+              platformFee={success.platformFee}
+              paidOnline={success.paidOnline}
               onViewOrders={() => {
-                resetDraft();
                 router.push("/my-orders");
               }}
               onBackHome={() => {
-                resetDraft();
                 router.push("/");
               }}
             />
