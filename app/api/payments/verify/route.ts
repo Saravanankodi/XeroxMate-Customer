@@ -1,7 +1,11 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 
 import { getSessionUser } from "@/server/auth/session";
-import { PaymentServiceError, verifyPaymentAndUpdateOrder } from "@/server/payment/payment-service";
+import {
+  PaymentServiceError,
+  verifyPaymentAndCreateOrder,
+  verifyPaymentAndUpdateOrder,
+} from "@/server/payment/payment-service";
 import { verifyPaymentRequestSchema } from "@/server/order/order-validation";
 
 export async function POST(request: Request) {
@@ -26,13 +30,24 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await verifyPaymentAndUpdateOrder({
-      uid: user.uid,
-      orderId: parsed.data.orderId,
-      razorpayOrderId: parsed.data.razorpayOrderId,
-      razorpayPaymentId: parsed.data.razorpayPaymentId,
-      razorpaySignature: parsed.data.razorpaySignature,
-    });
+    const result = parsed.data.orderPayload
+      ? await verifyPaymentAndCreateOrder({
+          uid: user.uid,
+          userName: user.name,
+          userPhone: user.phone,
+          userEmail: user.email ?? undefined,
+          input: parsed.data.orderPayload,
+          razorpayOrderId: parsed.data.razorpayOrderId,
+          razorpayPaymentId: parsed.data.razorpayPaymentId,
+          razorpaySignature: parsed.data.razorpaySignature,
+        })
+      : await verifyPaymentAndUpdateOrder({
+          uid: user.uid,
+          orderId: parsed.data.orderId!,
+          razorpayOrderId: parsed.data.razorpayOrderId,
+          razorpayPaymentId: parsed.data.razorpayPaymentId,
+          razorpaySignature: parsed.data.razorpaySignature,
+        });
 
     return NextResponse.json({
       ok: true,

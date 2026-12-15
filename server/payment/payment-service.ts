@@ -1,11 +1,11 @@
-import "server-only";
+﻿import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
 
-import { getAdminDb } from "@/server/firebase/admin";
 import { FieldValue } from "firebase-admin/firestore";
 
+import { getAdminDb } from "@/server/firebase/admin";
 import { getOrderByIdForCustomer } from "@/server/order/order-repository";
 import {
   type OrderApi,
@@ -14,13 +14,19 @@ import {
   getOnlinePayableAmount,
 } from "@/server/order/order-types";
 import {
+  buildOrderWrite,
+  prepareOrderPricingContext,
+} from "@/server/order/order-service";
+import {
   appendProcessedEventId,
   createPaymentRecord,
   createWebhookEvent,
   findPaymentByRazorpayOrderId,
   findWebhookEventById,
+  getPaymentById,
   updatePaymentRecord,
   updateWebhookEvent,
+  getPaymentRef,
 } from "@/server/payment/payment-repository";
 import { reconcileOrderPayment } from "@/server/payment/payment-reconcile";
 import {
@@ -30,6 +36,7 @@ import {
   verifyRazorpaySignature,
   verifyRazorpayWebhookSignature,
 } from "@/server/payment/razorpay-client";
+import type { CreateOrderRequest } from "@/server/order/order-validation";
 
 export class PaymentServiceError extends Error {
   status: number;
@@ -57,15 +64,11 @@ export type PaymentAmounts = {
   isAdvance: boolean;
 };
 
-export function calculatePaymentAmounts(
-  order: OrderApi,
-  mode: "full" | "advance"
-): PaymentAmounts {
-  const { totalAmount, balanceDue, paymentMethod } = order;
-  void mode; // client hint only; stored payment method decides the share
-
-  // The payment method stored on the order is authoritative:
-  // pay full -> 100%, pay advance -> 50%, offline methods -> not payable online.
+export function calculatePaymentAmountsFromInput(
+  paymentMethod: CreateOrderRequest["paymentMethod"],
+  totalAmount: number,
+  balanceDue: number,
+) {
   const online = getOnlinePayableAmount(paymentMethod, totalAmount);
 
   if (online.percent <= 0) {
@@ -76,8 +79,7 @@ export function calculatePaymentAmounts(
     );
   }
 
-  // `mode` is only a client hint; the configured share of the total wins.
-  const target = online.amount > 0 ? online.amount : order.onlinePayableAmount;
+  const target = online.amount > 0 ? online.amount : 0;
   const remaining = balanceDue > 0 ? balanceDue : target;
   const amountToPay = roundMoney(Math.min(target, remaining));
 
@@ -93,6 +95,179 @@ export function calculatePaymentAmounts(
   };
 }
 
+export function calculatePaymentAmounts(
+  order: OrderApi,
+  mode: "full" | "advance"
+): PaymentAmounts {
+  void mode; // stored payment method decides the share
+  return calculatePaymentAmountsFromInput(order.paymentMethod, order.totalAmount, order.balanceDue > 0 ? order.balanceDue : order.onlinePayableAmount);
+}
+
+export async function createRazorpayOrderForCheckout(params: {
+  uid: string;
+  input: CreateOrderRequest;
+  mode: "full" | "advance";
+}): Promise<{
+  razorpayOrderId: string;
+  amount: number;
+  amountMinor: number;
+  currency: "INR";
+  keyId: string;
+}> {
+  if (params.input.paymentMethod !== "razorpay_full" && params.input.paymentMethod !== "razorpay_advance") {
+    throw new PaymentServiceError("INVALID_PAYMENT_METHOD", "This order does not support online payment.", 400);
+  }
+
+  const context = await prepareOrderPricingContext({ uid: params.uid, input: params.input });
+  const amounts = calculatePaymentAmountsFromInput(
+    params.input.paymentMethod,
+    context.amounts.totalAmount,
+    context.amounts.totalAmount
+  );
+
+  const receipt = `chk_${randomUUID().slice(0, 8)}`;
+  const rzpOrder = await createRazorpayOrder({
+    amountMinor: amounts.amountMinor,
+    currency: "INR",
+    receipt,
+    notes: {
+      checkout: "1",
+      customerId: params.uid,
+      isAdvance: String(amounts.isAdvance),
+      shopId: params.input.shopId,
+    },
+  });
+
+  const keyId = process.env.RAZORPAY_KEY_ID!;
+  return {
+    razorpayOrderId: rzpOrder.id,
+    amount: amounts.amountToPay,
+    amountMinor: amounts.amountMinor,
+    currency: "INR",
+    keyId,
+  };
+}
+
+export async function verifyPaymentAndCreateOrder(params: {
+  uid: string;
+  userName?: string;
+  userPhone?: string;
+  userEmail?: string;
+  input: CreateOrderRequest;
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  razorpaySignature: string;
+}): Promise<{
+  payment: Awaited<ReturnType<typeof updatePaymentRecord>>;
+  order: OrderApi;
+}> {
+  const isValidSignature = verifyRazorpaySignature({
+    orderId: params.razorpayOrderId,
+    paymentId: params.razorpayPaymentId,
+    signature: params.razorpaySignature,
+  });
+
+  if (!isValidSignature) {
+    throw new PaymentServiceError("INVALID_SIGNATURE", "Payment signature verification failed.", 400);
+  }
+
+  const [rzpPayment, context] = await Promise.all([
+    fetchRazorpayPayment(params.razorpayPaymentId),
+    prepareOrderPricingContext({ uid: params.uid, input: params.input }),
+  ]);
+
+  if (rzpPayment.status !== "captured") {
+    throw new PaymentServiceError("PAYMENT_NOT_CAPTURED", `Payment status: ${rzpPayment.status}`, 400);
+  }
+
+  if (rzpPayment.order_id !== params.razorpayOrderId) {
+    throw new PaymentServiceError("ORDER_ID_MISMATCH", "Payment order ID does not match.", 400);
+  }
+
+  const expected = calculatePaymentAmountsFromInput(
+    params.input.paymentMethod,
+    context.amounts.totalAmount,
+    context.amounts.totalAmount
+  );
+  const capturedAmount = fromMinorUnits(Number(rzpPayment.amount));
+  if (Math.abs(capturedAmount - expected.amountToPay) > 0.01) {
+    throw new PaymentServiceError("AMOUNT_MISMATCH", "Captured amount does not match expected amount.", 400);
+  }
+
+  // Deterministic id makes verification idempotent and race-safe.
+  const paymentId = `rzp_${params.razorpayPaymentId}`;
+  const db = getAdminDb();
+  const existingPayment = await getPaymentById(paymentId);
+  if (existingPayment) {
+    if (existingPayment.customerId !== params.uid) {
+      throw new PaymentServiceError("UNAUTHORIZED", "Payment does not belong to this customer.", 403);
+    }
+    const order = await getOrderByIdForCustomer(existingPayment.orderId, params.uid);
+    if (order) return { payment: existingPayment, order };
+  }
+
+  const orderId = randomUUID();
+  const isFullyPaid = capturedAmount + 0.01 >= context.amounts.totalAmount;
+  const { order, documents } = buildOrderWrite({
+    uid: params.uid,
+    userName: params.userName,
+    userPhone: params.userPhone,
+    userEmail: params.userEmail,
+    input: params.input,
+    context,
+    orderId,
+    initialPayment: {
+      paymentId,
+      amountPaid: capturedAmount,
+      status: isFullyPaid ? "captured" : "partially_paid",
+    },
+  });
+
+  // Create order + captured payment atomically after verification.
+  await db.runTransaction(async (tx) => {
+    const orderRef = db.collection("orders").doc(orderId);
+    const paymentRef = getPaymentRef(paymentId);
+
+    const existing = await tx.get(paymentRef);
+    if (existing.exists) return; // idempotent retry
+
+    tx.set(orderRef, order);
+    for (const doc of documents) {
+      tx.set(orderRef.collection("documents").doc(doc.id), doc.data);
+    }
+    tx.set(paymentRef, {
+      orderId,
+      customerId: params.uid,
+      gateway: "razorpay",
+      razorpayOrderId: params.razorpayOrderId,
+      razorpayPaymentId: params.razorpayPaymentId,
+      razorpaySignature: params.razorpaySignature,
+      amount: capturedAmount,
+      amountMinor: Math.round(capturedAmount * 100),
+      currency: "INR",
+      status: "captured",
+      isAdvance: !isFullyPaid,
+      failureReason: null,
+      method: rzpPayment.method ?? null,
+      processedEventIds: [],
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+
+  const [createdOrder, createdPayment] = await Promise.all([
+    getOrderByIdForCustomer(orderId, params.uid),
+    getPaymentById(paymentId),
+  ]);
+
+  if (!createdOrder || !createdPayment) {
+    throw new PaymentServiceError("ORDER_CREATE_FAILED", "Payment verified but order could not be loaded.", 500);
+  }
+
+  return { payment: createdPayment, order: createdOrder };
+}
+
+// Legacy functions kept for any existing pending-payment orders/webhook reconciliation.
 export async function createRazorpayOrderForCustomer(params: {
   uid: string;
   orderId: string;
@@ -125,13 +300,9 @@ export async function createRazorpayOrderForCustomer(params: {
 
   const amounts = calculatePaymentAmounts(order, params.mode);
 
-  if (amounts.amountToPay <= 0) {
-    throw new PaymentServiceError("NOTHING_TO_PAY", "No amount due for payment.", 400);
-  }
-
-  const existingPayment = await findPaymentByRazorpayOrderId(order.latestPaymentId ?? "");
-  if (existingPayment && existingPayment.status === "pending") {
-    const rzpOrder = await fetchRazorpayOrder(existingPayment.razorpayOrderId!);
+  const existingPayment = order.latestPaymentId ? await getPaymentById(order.latestPaymentId) : null;
+  if (existingPayment && existingPayment.status === "pending" && existingPayment.razorpayOrderId) {
+    const rzpOrder = await fetchRazorpayOrder(existingPayment.razorpayOrderId);
     if (rzpOrder.status === "created" || rzpOrder.status === "attempted") {
       const keyId = process.env.RAZORPAY_KEY_ID!;
       return {
@@ -285,8 +456,6 @@ export async function verifyPaymentAndUpdateOrder(params: {
     throw new PaymentServiceError("PAYMENT_UPDATE_FAILED", "Failed to update payment record.", 500);
   }
 
-  // Reflect the captured amount on the order immediately so the customer sees
-  // the correct paid/balance values without waiting for the async webhook.
   await reconcileOrderPayment(order.id, payment.id);
   const refreshedOrder = await getOrderByIdForCustomer(order.id, params.uid);
 
@@ -362,7 +531,9 @@ async function handleWebhookEventType(params: {
 
   const payment = await findPaymentByRazorpayOrderId(razorpayOrderId);
   if (!payment) {
-    throw new Error(`Payment not found for Razorpay order: ${razorpayOrderId}`);
+    // New flow creates payment record only after verify; webhook may arrive before verify.
+    // Ignore safely - client verify will place the order.
+    return;
   }
 
   const alreadyProcessed = payment.processedEventIds.includes(params.eventId);

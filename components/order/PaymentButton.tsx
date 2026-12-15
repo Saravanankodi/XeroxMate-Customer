@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import { Loader2, CheckCircle, AlertCircle, CreditCard } from "lucide-react";
@@ -80,9 +80,6 @@ export default function PaymentButton({
   const [status, setStatus] = useState<"idle" | "loading" | "processing" | "success" | "error">("idle");
   const statusRef = useRef(status);
   const settledRef = useRef(false);
-  // Keep the created order id across retries so a dismissed/failed payment does
-  // not create duplicate pending orders.
-  const orderIdRef = useRef<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [razorpayLoaded, setRazorpayLoaded] = useState(false);
 
@@ -116,29 +113,11 @@ export default function PaymentButton({
     setErrorMessage(null);
 
     try {
-      // 1) Create the order first. Online orders start as `pending_payment`.
-      let orderId = orderIdRef.current;
-      if (!orderId) {
-        const orderResponse = await fetch("/api/orders", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(orderPayload),
-        });
-        const orderData = await orderResponse.json().catch(() => ({}));
-
-        if (!orderResponse.ok || !orderData.ok || !orderData.order?.id) {
-          throw new Error(getOrderErrorMessage(orderData, "Unable to place your order."));
-        }
-
-        orderId = orderData.order.id as string;
-        orderIdRef.current = orderId;
-      }
-
-      // 2) Open a Razorpay order for the persisted order.
+      // 1) Start Razorpay for this checkout payload (no Firestore order is created yet).
       const paymentResponse = await fetch("/api/payments/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId, mode }),
+        body: JSON.stringify({ orderPayload, mode }),
       });
       const paymentData = await paymentResponse.json().catch(() => ({}));
 
@@ -158,12 +137,12 @@ export default function PaymentButton({
         handler: async (response: RazorpayResponse) => {
           setStatus("processing");
           try {
-            // 3) Verify the signature and settle the order server-side.
+            // 2) Verify payment and create the Firestore order only after verification succeeds.
             const verifyResponse = await fetch("/api/payments/verify", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                orderId,
+                orderPayload,
                 razorpayOrderId: response.razorpay_order_id,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature,
@@ -195,7 +174,7 @@ export default function PaymentButton({
           contact: "",
         },
         notes: {
-          orderId,
+          checkout: "1",
         },
         theme: {
           color: "#00236F",
@@ -204,7 +183,7 @@ export default function PaymentButton({
           ondismiss: () => {
             if (statusRef.current === "processing") return;
             setStatus("error");
-            setErrorMessage("Payment cancelled. Please try again.");
+            setErrorMessage("Payment cancelled. No order was placed.");
             onFailure("Payment cancelled by user");
           },
           escape: true,

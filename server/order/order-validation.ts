@@ -1,4 +1,4 @@
-import { z } from "zod";
+﻿import { z } from "zod";
 
 import {
   FULFILLMENT_MODES,
@@ -181,21 +181,43 @@ export const reviewRequestSchema = z.object({
 export type ReviewRequest = z.infer<typeof reviewRequestSchema>;
 
 export const createPaymentOrderRequestSchema = z.object({
-  orderId: trimmedString(1, 128),
+  /** New flow: pass checkout payload; order is created only after verification. */
+  orderPayload: createOrderRequestSchema.optional(),
+  /** Legacy flow: existing pending_payment order id. */
+  orderId: trimmedString(1, 128).optional(),
   /**
    * Client may request full/advance intent, but server decides the actual amount
    * from the stored order and payment rules.
    */
   mode: z.enum(["full", "advance"]),
+}).superRefine((value, ctx) => {
+  if (!value.orderPayload && !value.orderId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["orderPayload"],
+      message: "orderPayload or orderId is required.",
+    });
+  }
 });
 
 export type CreatePaymentOrderRequest = z.infer<typeof createPaymentOrderRequestSchema>;
 
 export const verifyPaymentRequestSchema = z.object({
-  orderId: trimmedString(1, 128),
+  /** New flow: pass checkout payload; order is created only after verification. */
+  orderPayload: createOrderRequestSchema.optional(),
+  /** Legacy flow: existing pending_payment order id. */
+  orderId: trimmedString(1, 128).optional(),
   razorpayOrderId: trimmedString(1, 256),
   razorpayPaymentId: trimmedString(1, 256),
   razorpaySignature: trimmedString(1, 512),
+}).superRefine((value, ctx) => {
+  if (!value.orderPayload && !value.orderId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["orderPayload"],
+      message: "orderPayload or orderId is required.",
+    });
+  }
 });
 
 export type VerifyPaymentRequest = z.infer<typeof verifyPaymentRequestSchema>;

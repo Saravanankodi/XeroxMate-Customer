@@ -301,7 +301,7 @@ export type CreateOrderResult = {
   order: OrderApi;
 };
 
-type OrderPricingContext = {
+export type OrderPricingContext = {
   shop: PrintShopApi;
   customer: Awaited<ReturnType<typeof getCustomer>>;
   documentCosts: DocumentCost[];
@@ -312,7 +312,7 @@ type OrderPricingContext = {
  * Load the shop/customer, verify uploads and compute authoritative per-document
  * costs and order amounts without persisting anything.
  */
-async function prepareOrderPricingContext(params: {
+export async function prepareOrderPricingContext(params: {
   uid: string;
   input: CreateOrderRequest;
 }): Promise<OrderPricingContext> {
@@ -355,28 +355,36 @@ async function prepareOrderPricingContext(params: {
   return { shop, customer, documentCosts, amounts };
 }
 
-export async function createOrderForCustomer(params: {
+export function buildOrderWrite(params: {
   uid: string;
   userName?: string;
   userPhone?: string;
   userEmail?: string;
   input: CreateOrderRequest;
-}): Promise<CreateOrderResult> {
-  const { uid, input } = params;
-
-  const { shop, customer, documentCosts, amounts } = await prepareOrderPricingContext({
-    uid,
-    input,
-  });
-
+  context: OrderPricingContext;
+  orderId?: string;
+  initialPayment?: {
+    paymentId: string;
+    amountPaid: number;
+    status: "captured" | "partially_paid";
+  };
+}) {
+  const { uid, input, context } = params;
+  const { shop, customer, documentCosts, amounts } = context;
   const { printingCost, deliveryFee, wrapperFee, discount, platformFee, totalAmount } = amounts;
 
   const paymentPolicy = getPaymentPolicy(input.paymentMethod, totalAmount);
   const onlinePayment = getOnlinePayableAmount(input.paymentMethod, totalAmount);
-  const orderId = generateOrderId();
+  const orderId = params.orderId ?? generateOrderId();
   const orderCode = formatOrderCode();
   const pickupPin = input.fulfillmentMode === "pickup" ? generatePickupPin() : null;
   const pickupToken = input.fulfillmentMode === "pickup" ? generatePickupToken(orderCode) : null;
+
+  const amountPaid = params.initialPayment ? roundMoney(params.initialPayment.amountPaid) : paymentPolicy.amountPaid;
+  const balanceDue = roundMoney(Math.max(0, totalAmount - amountPaid));
+  const orderStatus: OrderStatus = params.initialPayment ? "awaiting_acceptance" : paymentPolicy.orderStatus;
+  const paymentStatus: PaymentStatus = params.initialPayment ? params.initialPayment.status : paymentPolicy.paymentStatus;
+  const latestPaymentId = params.initialPayment?.paymentId ?? paymentPolicy.latestPaymentId;
 
   const customerSnapshot = {
     uid,
@@ -398,8 +406,8 @@ export async function createOrderForCustomer(params: {
     },
     fulfillmentMode: input.fulfillmentMode,
     deliveryAddress: buildOrderAddress(input),
-    orderStatus: paymentPolicy.orderStatus,
-    paymentStatus: paymentPolicy.paymentStatus,
+    orderStatus,
+    paymentStatus,
     paymentMethod: input.paymentMethod,
     onlinePaymentPercent: onlinePayment.percent,
     onlinePayableAmount: onlinePayment.amount,
@@ -413,15 +421,15 @@ export async function createOrderForCustomer(params: {
       currency: "INR" as const,
     },
     totalAmount,
-    amountPaid: paymentPolicy.amountPaid,
-    balanceDue: paymentPolicy.balanceDue,
+    amountPaid,
+    balanceDue,
     currency: "INR" as const,
     pickupPin,
     pickupToken,
     customerNote: input.customerNote.trim(),
     documentCount: input.documents.length,
     review: null,
-    latestPaymentId: paymentPolicy.latestPaymentId,
+    latestPaymentId,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -448,11 +456,29 @@ export async function createOrderForCustomer(params: {
     },
   }));
 
-  const result = await createOrderWithDocuments({
-    orderId,
-    order,
-    documents,
+  return { orderId, order, documents, totalAmount, onlinePayment };
+}
+
+export async function createOrderForCustomer(params: {
+  uid: string;
+  userName?: string;
+  userPhone?: string;
+  userEmail?: string;
+  input: CreateOrderRequest;
+}): Promise<CreateOrderResult> {
+  const { uid, input } = params;
+
+  const context = await prepareOrderPricingContext({ uid, input });
+  const { orderId, order, documents } = buildOrderWrite({
+    uid,
+    userName: params.userName,
+    userPhone: params.userPhone,
+    userEmail: params.userEmail,
+    input,
+    context,
   });
+
+  const result = await createOrderWithDocuments({ orderId, order, documents });
 
   const created = await getOrderByIdForCustomer(result.orderId, uid);
   if (created) return { order: created };

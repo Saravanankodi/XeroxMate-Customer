@@ -1,7 +1,11 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 
 import { getSessionUser } from "@/server/auth/session";
-import { PaymentServiceError, createRazorpayOrderForCustomer } from "@/server/payment/payment-service";
+import {
+  PaymentServiceError,
+  createRazorpayOrderForCheckout,
+  createRazorpayOrderForCustomer,
+} from "@/server/payment/payment-service";
 import { createPaymentOrderRequestSchema } from "@/server/order/order-validation";
 
 export async function POST(request: Request) {
@@ -26,9 +30,18 @@ export async function POST(request: Request) {
   }
 
   try {
+    if (parsed.data.orderPayload) {
+      const result = await createRazorpayOrderForCheckout({
+        uid: user.uid,
+        input: parsed.data.orderPayload,
+        mode: parsed.data.mode,
+      });
+      return NextResponse.json({ ok: true, ...result });
+    }
+
     const result = await createRazorpayOrderForCustomer({
       uid: user.uid,
-      orderId: parsed.data.orderId,
+      orderId: parsed.data.orderId!,
       mode: parsed.data.mode,
     });
 
