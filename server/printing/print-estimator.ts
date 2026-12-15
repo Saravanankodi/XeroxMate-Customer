@@ -3,18 +3,12 @@ import "server-only";
 import { createHash } from "node:crypto";
 
 import type { AllowedUploadMimeType } from "@/server/order/order-validation";
-import {
-  findDocumentAnalysisByHash,
-  getDocumentAnalysisForUser,
-  makeAnalysisId,
-  saveDocumentAnalysis,
-  SCHEMA_VERSION,
-} from "@/server/printing/analysis-repository";
+import { makeAnalysisId, SCHEMA_VERSION } from "@/server/printing/analysis-identity";
 import {
   isRenderableMimeType,
   renderToCanonicalPdf,
 } from "@/server/printing/document-renderer";
-import { PrintingError, isPrintingError } from "@/server/printing/errors";
+import { PrintingError } from "@/server/printing/errors";
 import { calculatePaperSheets } from "@/server/printing/paper-calculator";
 import {
   getShopPricingConfig,
@@ -35,6 +29,7 @@ import {
 } from "@/server/printing/types";
 import {
   getUploadedObjectBytes,
+  type VerifiedUploadObject,
   verifyUploadedObject,
 } from "@/server/storage/storage-service";
 
@@ -50,13 +45,13 @@ export type AnalyzeUploadParams = {
   fileSize: number;
 };
 
-/**
- * Verify an existing upload, render it to a canonical PDF when required, analyze
- * the canonical PDF, and persist the analysis (cached by content hash + owner).
- */
-export async function analyzeUpload(
-  params: AnalyzeUploadParams
-): Promise<DocumentAnalysisSummary> {
+type PreparedUpload = {
+  verified: VerifiedUploadObject;
+  bytes: Uint8Array;
+  contentHash: string;
+};
+
+async function verifyAndReadUpload(params: AnalyzeUploadParams): Promise<PreparedUpload> {
   if (!isRenderableMimeType(params.fileType)) {
     throw new PrintingError(
       "UNSUPPORTED_DOCUMENT_TYPE",
@@ -64,7 +59,7 @@ export async function analyzeUpload(
     );
   }
 
-  let verified: Awaited<ReturnType<typeof verifyUploadedObject>>;
+  let verified: VerifiedUploadObject;
   try {
     verified = await verifyUploadedObject({
       uid: params.uid,
@@ -84,16 +79,18 @@ export async function analyzeUpload(
   }
 
   const bytes = await getUploadedObjectBytes({ uid: params.uid, fileKey: verified.fileKey });
-  const contentHash = sha256(bytes);
+  return { verified, bytes, contentHash: sha256(bytes) };
+}
 
-  const cached = await findDocumentAnalysisByHash(
-    params.uid,
-    contentHash,
-    verified.fileKey
-  );
-  if (cached) {
-    return toAnalysisSummary(cached);
-  }
+/**
+ * Verify an upload, render it to a canonical PDF when required, and analyze it.
+ * Nothing is persisted; the deterministic id comes from the verified bytes.
+ */
+async function analyzeVerifiedUpload(
+  params: AnalyzeUploadParams,
+  prepared?: PreparedUpload
+): Promise<DocumentAnalysis> {
+  const { verified, bytes, contentHash } = prepared ?? (await verifyAndReadUpload(params));
 
   const rendered = await renderToCanonicalPdf({
     fileType: verified.fileType,
@@ -103,7 +100,7 @@ export async function analyzeUpload(
 
   const analyzed = await analyzePdf(rendered.pdfBytes);
 
-  const analysis: DocumentAnalysis = {
+  return {
     id: makeAnalysisId(params.uid, contentHash, verified.fileKey),
     uid: params.uid,
     fileKey: verified.fileKey,
@@ -120,9 +117,12 @@ export async function analyzeUpload(
     createdAt: new Date().toISOString(),
     schemaVersion: SCHEMA_VERSION,
   };
+}
 
-  await saveDocumentAnalysis(analysis);
-  return toAnalysisSummary(analysis);
+export async function analyzeUpload(
+  params: AnalyzeUploadParams
+): Promise<DocumentAnalysisSummary> {
+  return toAnalysisSummary(await analyzeVerifiedUpload(params));
 }
 
 function colorModeFromString(color: string): PaperColorMode {
@@ -176,25 +176,27 @@ export type PrintPricingOptions = {
 };
 
 /**
- * Load a user's analysis, transparently regenerating it from the stored upload
- * if the temporary cache entry has expired or been cleared.
+ * Re-analyze the verified upload for every calculation. The client-supplied id
+ * must match the deterministic id derived from the actual stored bytes.
  */
 async function loadAnalysisForCalculation(params: AnalyzeUploadParams & {
   analysisId: string;
 }): Promise<DocumentAnalysis> {
-  return getDocumentAnalysisForUser(params.analysisId, params.uid).catch(async (error) => {
-    if (isPrintingError(error) && error.code === "ANALYSIS_NOT_FOUND") {
-      await analyzeUpload({
-        uid: params.uid,
-        fileKey: params.fileKey,
-        fileName: params.fileName,
-        fileType: params.fileType,
-        fileSize: params.fileSize,
-      });
-      return getDocumentAnalysisForUser(params.analysisId, params.uid);
-    }
-    throw error;
-  });
+  const prepared = await verifyAndReadUpload(params);
+  const expectedId = makeAnalysisId(
+    params.uid,
+    prepared.contentHash,
+    prepared.verified.fileKey
+  );
+
+  if (expectedId !== params.analysisId) {
+    throw new PrintingError(
+      "ANALYSIS_MISMATCH",
+      "The document has changed since it was analyzed. Please re-upload the file."
+    );
+  }
+
+  return analyzeVerifiedUpload(params, prepared);
 }
 
 export type CalculatePrintParams = PrintPricingOptions &

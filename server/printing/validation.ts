@@ -41,8 +41,8 @@ export const calculatePrintRequestSchema = z.object({
   /** Selected finishing label (e.g. "Document lamination"). */
   finishing: z.string().trim().max(80).default("No extra service"),
   /**
-   * Uploaded file metadata so the analysis can be regenerated if its cache entry
-   * has expired. Fully validated again when the file is actually re-analyzed.
+   * Uploaded file metadata used to re-verify and re-analyze the document for
+   * every estimate. Fully validated again before the file is analyzed.
    */
   fileKey: z.string().trim().min(1).max(1024),
   fileName: z.string().trim().min(1).max(255),

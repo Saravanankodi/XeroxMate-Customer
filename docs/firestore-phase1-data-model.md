@@ -8,6 +8,7 @@ This document defines the Phase 1 Firestore schema for the XeroxMate customer ap
 - Firestore Admin SDK bypasses rules; server code must still enforce auth, ownership, and state transitions.
 - Clients never write orders, documents, payments, shop records, or webhook events.
 - Never store PDF binaries in Firestore. Store only verified R2 object metadata.
+- Document analyses are recomputed from verified uploads; only order snapshots are persisted.
 - Never trust client-submitted prices, totals, payment status, order status, file ownership, or timestamps.
 
 ## Timestamp Convention
@@ -98,25 +99,6 @@ Paper and service price entries: `{ isActive, itemId, name, price, serviceType,
 variant, updatedAt }` where `variant` is `bw`/`color` for paper or
 `binding`/`finishing` for services. See `docs/firestore-phase3-shops.md` for the
 full shape and pricing rules.
-
-#### `customer/{uid}/analysisCache/{analysisId}` (ephemeral)
-
-Temporary per-customer document analysis used to price a document before an order
-exists. Server-only (Admin SDK); not readable by clients.
-
-| Field | Type | Notes |
-|---|---|---|
-| `fileKey` / `fileName` / `fileType` / `fileSize` | misc | Verified upload identity. |
-| `contentHash` | string | SHA-256 of stored bytes. |
-| `pageCount` | number | Detected pages. |
-| `pages` | array | Per-page size/orientation. |
-| `detectedPaperSizes` | string[] | Distinct detected sizes. |
-| `hasMixedSizes` | boolean | Mixed size flag. |
-| `source` | string | `pdf` \| `image` (legacy orders may contain `libreoffice`/`text`). |
-| `renderer` | string | Renderer identifier. |
-| `schemaVersion` | number | Analysis schema version. |
-| `createdAt` | string | ISO timestamp. |
-| `expireAt` | Timestamp | Firestore TTL field (default 24h). |
 
 ### `orders/{orderId}`
 

@@ -102,7 +102,7 @@ export const createOrderDocumentSchema = verifiedUploadSchema.extend({
   settings: printSettingsSchema,
   /**
    * Optional paper-based printing selection. When present, the server computes
-   * the authoritative page count and paper cost from the stored analysis.
+   * the authoritative page count and paper cost by re-analyzing the upload.
    */
   printing: printingSelectionSchema.optional(),
 });

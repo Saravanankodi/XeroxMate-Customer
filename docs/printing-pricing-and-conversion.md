@@ -9,7 +9,7 @@ Uploads are limited to PDF, JPG/JPEG, PNG, and WebP files.
    verifies it with the server (`/api/uploads/*`).
 2. **Analyze** (`POST /api/printing/analyze`) - the server verifies the upload,
    converts images to a canonical PDF, detects the page count and page sizes,
-   and stores an ephemeral analysis in `customer/{uid}/analysisCache`.
+   and returns a deterministic analysis id derived from the verified bytes.
 3. **Shop selection** (`/order/store`) - once a shop is chosen, the browser calls
    `POST /api/printing/calculate` for each document with the selected shop and
    print settings. The server returns a full estimate (paper + services).
@@ -56,20 +56,21 @@ Rules (`server/shop/pricing-repository.ts`):
 Pricing config is cached in memory per shop for `SHOP_PRICING_CACHE_TTL_MS`
 (default 30s, `0` disables).
 
-## Analysis cache
+## Document analysis
 
-Analysis is stored in `customer/{uid}/analysisCache/{analysisId}` with an
-`expireAt` TTL (default 24h, `ANALYSIS_CACHE_TTL_MS`). It is server-only.
+Analyses are **not persisted**. Every `/analyze`, `/calculate`, and order
+creation re-verifies the upload, downloads it, and re-runs the analysis. This
+trades repeated R2 downloads and PDF analysis for zero analysis storage.
 
-- The analysis id is deterministic from `(uid, contentHash, fileKey)`.
-- If a calculation finds the cache entry missing/expired, it transparently
-  re-downloads the upload and re-analyzes it (both `/analyze` and `/calculate`
-  support this).
+- The analysis id is deterministic from `(uid, contentHash, fileKey)` and is
+  recomputed from the actual stored bytes.
+- `/calculate` and order creation reject a client-supplied `analysisId` that no
+  longer matches the upload (`ANALYSIS_MISMATCH`); the client must re-upload.
 - The final analysis is snapshotted into `orders/{orderId}/documents.analysis`,
-  so orders keep a stable page breakdown after the cache expires.
-- Enable a Firestore TTL policy on the `expireAt` field so old entries are cleaned
-  up automatically (Firestore also ignores expired-but-not-yet-deleted docs at
-  read time via the app's own expiry check).
+  so completed orders keep a stable page breakdown without re-analysis.
+- No Firestore TTL policy or `ANALYSIS_CACHE_TTL_MS` setting is required.
+- Existing `customer/{uid}/analysisCache` documents are no longer read; remove
+  them separately if the collection should be cleaned up.
 
 ## Rendering
 

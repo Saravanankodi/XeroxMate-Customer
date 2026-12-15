@@ -2,7 +2,7 @@
  * Printing & paper calculation domain types.
  *
  * These types are shared by the rendering/analysis pipeline, the paper
- * calculation engine, the Firestore repositories, and the API layer.
+ * calculation engine, the server repositories, and the API layer.
  */
 
 export const PAPER_SIZES = ["A4", "A3", "A5", "Letter", "Legal"] as const;
@@ -43,7 +43,7 @@ export type DocumentAnalysis = {
   fileName: string;
   fileType: string;
   fileSize: number;
-  /** SHA-256 hex of the source bytes; used for secure caching. */
+  /** SHA-256 hex of the source bytes; used to derive the deterministic id. */
   contentHash: string;
   pageCount: number;
   pages: PageAnalysis[];

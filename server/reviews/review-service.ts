@@ -148,9 +148,10 @@ export async function submitReviewForCustomer(
   }
 
   const review: ReviewApi = {
-    id: savedReviewSnapshot.id,
-    orderId: savedReview.orderId,
+     id: savedReviewSnapshot.id,
+    orderCode: savedReview.orderCode,
     customerId: savedReview.customerId,
+    customerName: savedReview.customerName,
     shopId: savedReview.shopId,
     rating: savedReview.rating,
     comment: savedReview.comment,

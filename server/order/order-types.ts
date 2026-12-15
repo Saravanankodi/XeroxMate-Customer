@@ -568,8 +568,10 @@ export const REVIEWS_COLLECTION = "reviews" as const;
 
 // Review Firestore document
 export type ReviewDocument = {
-  orderId: string;
+
+  orderCode: string;
   customerId: string;
+  customerName: string;
   shopId: string;
   rating: number;
   comment: string;
