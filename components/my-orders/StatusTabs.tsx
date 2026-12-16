@@ -16,6 +16,7 @@ const tabs: { id: OrderTab; label: string }[] = [
   { id: "completed", label: "Completed" },
   { id: "all", label: "All Orders" },
   { id: "cancelled", label: "Cancelled" },
+  { id: "rejected", label: "Rejected" },
 ];
 
 export default function StatusTabs({

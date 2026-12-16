@@ -11,13 +11,15 @@ export type OrderStatus =
   | "out_for_delivery"
   | "completed"
   | "cancelled"
+  | "rejected"
   | "payment_failed";
 
 export type OrderTab =
   | "active"
   | "completed"
   | "all"
-  | "cancelled";
+  | "cancelled"
+  | "rejected";
 
 export interface PrintOrder {
   id: string;

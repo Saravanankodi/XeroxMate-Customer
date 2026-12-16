@@ -14,7 +14,7 @@ import {
 } from "@/lib/orders-api";
 
 function isActive(order: PrintOrder) {
-  return !["completed", "cancelled"].includes(order.status);
+  return !["completed", "cancelled", "rejected"].includes(order.status);
 }
 
 function isCancelable(order: PrintOrder) {
@@ -81,6 +81,7 @@ export default function MyOrdersPage() {
     completed: orders.filter((o) => o.status === "completed").length,
     all: orders.length,
     cancelled: orders.filter((o) => o.status === "cancelled").length,
+    rejected: orders.filter((o) => o.status === "rejected").length,
   };
 
   const filteredOrders = useMemo(() => {
@@ -100,7 +101,8 @@ export default function MyOrdersPage() {
         activeTab === "all" ||
         (activeTab === "active" && isActive(order)) ||
         (activeTab === "completed" && order.status === "completed") ||
-        (activeTab === "cancelled" && order.status === "cancelled");
+        (activeTab === "cancelled" && order.status === "cancelled") ||
+        (activeTab === "rejected" && order.status === "rejected");
 
       const matchesSearch = [
         order.id,
@@ -153,7 +155,9 @@ export default function MyOrdersPage() {
         ? "Completed Print Jobs"
         : activeTab === "cancelled"
           ? "Cancelled Print Orders"
-          : "All Print Orders";
+          : activeTab === "rejected"
+            ? "Rejected Print Orders"
+            : "All Print Orders";
 
   return (
     <div className="flex flex-1 flex-col bg-[#FAF8FF]">

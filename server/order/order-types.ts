@@ -77,6 +77,7 @@ export const ORDER_STATUSES = [
   "out_for_delivery",
   "completed",
   "cancelled",
+  "rejected",
   "payment_failed",
 ] as const;
 
@@ -148,13 +149,14 @@ export type PaymentRecordStatus = (typeof PAYMENT_RECORD_STATUSES)[number];
  */
 export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
   pending_payment: ["awaiting_acceptance", "payment_failed", "cancelled"],
-  awaiting_acceptance: ["accepted", "processing", "cancelled"],
-  accepted: ["processing", "cancelled"],
-  processing: ["ready_for_pickup", "out_for_delivery", "completed", "cancelled"],
+  awaiting_acceptance: ["accepted", "processing", "cancelled", "rejected"],
+  accepted: ["processing", "cancelled", "rejected"],
+  processing: ["ready_for_pickup", "out_for_delivery", "completed", "cancelled", "rejected"],
   ready_for_pickup: ["completed", "cancelled"],
   out_for_delivery: ["completed", "cancelled"],
   completed: [],
   cancelled: [],
+  rejected: [],
   payment_failed: ["pending_payment", "cancelled"],
 };
 

@@ -51,16 +51,18 @@ export default function OrderCard({
   onCancel,
 }: OrderCardProps) {
   const normalizedStatus = order.status.toLowerCase();
-  const statusTone = normalizedStatus.includes("cancel")
+  const isNegative =
+    normalizedStatus.includes("cancel") || normalizedStatus.includes("reject");
+  const isPositive =
+    normalizedStatus.includes("completed") || normalizedStatus.includes("ready");
+  const statusTone = isNegative
     ? "bg-rose-100 text-rose-800"
-    : normalizedStatus.includes("completed") ||
-        normalizedStatus.includes("ready")
+    : isPositive
       ? "bg-emerald-100 text-emerald-800"
       : "bg-[#E2E7FF] text-[#92400E]";
-  const statusDot = normalizedStatus.includes("cancel")
+  const statusDot = isNegative
     ? "bg-rose-600"
-    : normalizedStatus.includes("completed") ||
-        normalizedStatus.includes("ready")
+    : isPositive
       ? "bg-emerald-600"
       : "bg-[#005AB6]";
 
