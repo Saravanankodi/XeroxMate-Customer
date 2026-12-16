@@ -22,6 +22,7 @@ import DocumentUploadPanel, {
 import {
   DEFAULT_PRINT_SETTINGS,
   addOrderDocument,
+  consumePendingUploadHandoff,
   removeOrderDocument,
   type PrintSettings,
   type UploadedDocumentDraft,
@@ -81,11 +82,15 @@ export default function SpecificationsPage() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState<PendingUploadItem[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const handoffFilesRef = useRef<File[] | null>(null);
+  if (handoffFilesRef.current === null) {
+    handoffFilesRef.current = consumePendingUploadHandoff();
+  }
+  const handoffFiles = handoffFilesRef.current;
   const documents = draft.documents;
   const activeDocument =
     documents.find((doc) => doc.fileKey === activeKey) ?? documents[0] ?? null;
   const settings = activeDocument?.settings ?? DEFAULT_PRINT_SETTINGS;
-  const hasVerifiedAnalysis = Boolean(activeDocument?.analysis);
   const totalSize = documents.reduce((sum, doc) => sum + doc.fileSize, 0);
   const analysisInFlight = useRef<Set<string>>(new Set());
 
@@ -136,9 +141,13 @@ export default function SpecificationsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentKeys]);
 
-  function updateSetting<K extends keyof PrintSettings>(key: K, value: PrintSettings[K]) {
-    if (!activeDocument) return;
-    updateDocumentSettings(activeDocument.fileKey, { ...settings, [key]: value });
+  function updateSetting<K extends keyof PrintSettings>(
+    fileKey: string,
+    current: PrintSettings,
+    key: K,
+    value: PrintSettings[K]
+  ) {
+    updateDocumentSettings(fileKey, { ...current, [key]: value });
   }
 
   function handleDocumentAdded(document: UploadedDocumentDraft) {
@@ -196,6 +205,7 @@ export default function SpecificationsPage() {
               onDocumentAdded={handleDocumentAdded}
               onDocumentRemoved={handleDocumentRemoved}
               onPendingChange={setPending}
+              initialFiles={handoffFiles}
             />
 
             <div className="hidden sm:block max-w-150">
@@ -298,16 +308,14 @@ export default function SpecificationsPage() {
             </div>
           </section>
 
-          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+          <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
             <div className="mb-5 flex items-center justify-between gap-3 border-b border-slate-100 pb-1">
               <div className="min-w-0">
-                <p className="max-w-50 truncate text-xs font-medium text-slate-700 sm:text-sm">
-                  Applied to: {activeDocument ? activeDocument.fileName : "Select a document"}
-                </p>
+                <p className="text-xs font-medium text-slate-700 sm:text-sm">Print Specifications</p>
                 <span className="mt-1 flex items-center gap-2 text-[9px] text-slate-400 sm:text-xs">
-                  {activeDocument ? `${activeDocument.pageCount ?? "—"} pages` : `${documents.length} file(s)`}
+                  {documents.length} file(s)
                   <div className="h-1.5 w-1.5 rounded-full bg-[#CBD5E1]" />
-                  {formatSize(activeDocument?.fileSize ?? totalSize)}
+                  {formatSize(totalSize)}
                   <div className="h-1.5 w-1.5 rounded-full bg-[#CBD5E1]" />
                   <span className="w-fit rounded-sm bg-[#E0F2FEB2] px-2 py-1 text-[9px] text-primary sm:text-xs">
                     Per-file spec
@@ -315,110 +323,105 @@ export default function SpecificationsPage() {
                 </span>
               </div>
               <span className="shrink-0 rounded bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-700">
-                {activeDocument ? "EDITING" : "NO FILE"}
+                {documents.length > 0 ? "EDITING" : "NO FILE"}
               </span>
             </div>
 
-            {documents.length > 1 && (
-              <div className="mb-4 flex flex-wrap gap-2">
-                {documents.map((doc, index) => {
-                  const isActive = activeDocument?.fileKey === doc.fileKey;
-                  return (
-                    <button
-                      key={doc.fileKey}
-                      type="button"
-                      onClick={() => setActiveKey(doc.fileKey)}
-                      className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                        isActive
-                          ? "border-blue-500 bg-blue-50 text-blue-700"
-                          : "border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:bg-blue-50/50"
-                      }`}
-                    >
-                      <FileText size={12} />
-                      <span className="max-w-40 truncate">
-                        {index + 1}. {doc.fileName}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {activeDocument ? (
-              <>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-2">
-              <SelectField label="Paper Type" value={settings.paper} onChange={(value) => updateSetting("paper", value)} options={[...PAPER_OPTIONS]} />
-              <div>
-                <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">Quantity (Sets)</span>
-                <div className="flex h-8 items-center overflow-hidden rounded-md border border-slate-300 sm:h-11">
-                  <button type="button" aria-label="Decrease quantity" disabled={settings.quantity <= 1} onClick={() => updateSetting("quantity", Math.max(1, settings.quantity - 1))} className="flex h-full items-center border-r border-slate-200 px-3 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">
-                    <Minus size={12} />
-                  </button>
-                  <span className="flex-1 text-center text-xs font-medium sm:text-sm">{settings.quantity}</span>
-                  <button type="button" aria-label="Increase quantity" disabled={settings.quantity >= 999} onClick={() => updateSetting("quantity", Math.min(999, settings.quantity + 1))} className="flex h-full items-center border-l border-slate-200 px-3 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">
-                    <Plus size={12} />
-                  </button>
-                </div>
-              </div>
-              <SelectField label="Colour Profile" value={settings.color} onChange={(value) => updateSetting("color", value)} options={["Black & White", "Colour"]} />
-              <SelectField label="Format / Print Sides" value={settings.sides} onChange={(value) => updateSetting("sides", value)} options={["Front only", "Front and back"]} />
-              <SelectField label="Binding Type" value={settings.binding} onChange={(value) => updateSetting("binding", value)} options={["No binding", "Staple binding", "Spiral binding", "Comb binding"]} />
-              <SelectField label="Page Layout (N-up)" value={settings.layout} onChange={(value) => updateSetting("layout", value)} options={[...LAYOUT_OPTIONS]} />
-              <SelectField label="Lamination" value={settings.finishing} onChange={(value) => updateSetting("finishing", value)} options={["No extra service", "Document lamination", "Glossy cover"]} />
-              <SelectField label="Orientation" value={settings.orientation} onChange={(value) => updateSetting("orientation", value)} options={["Portrait", "Landscape"]} />
-              <label className="block min-w-0">
-                <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">Page Range</span>
-                <input value={settings.pageRange} onChange={(event) => updateSetting("pageRange", event.target.value)} placeholder="All or e.g. 1-5, 8" className="h-8 w-full rounded-md border border-slate-300 bg-white px-3 text-xs outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-11 sm:text-sm" />
-              </label>
-              <label className="block min-w-0">
-                <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">Instructions</span>
-                <input value={settings.instructions} onChange={(event) => updateSetting("instructions", event.target.value)} placeholder="e.g. staple at top-left" maxLength={300} className="h-8 w-full rounded-md border border-slate-300 bg-white px-3 text-xs outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-11 sm:text-sm" />
-              </label>
-              </div>
-
-              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-                {activeDocument.analysis ? (
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-600">
-                      <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
-                        <CheckCircle2 size={12} />
-                        {activeDocument.analysis.pageCount} pages verified
-                      </span>
-                      <span className="text-slate-400">
-                        Detected:{" "}
-                        {activeDocument.analysis.detectedPaperSizes
-                          .map((size) => formatPaperSize(size))
-                          .join(", ") || "unknown"}
-                      </span>
-                      {activeDocument.analysis.hasMixedSizes && (
-                        <span className="font-semibold text-amber-600">mixed sizes</span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-slate-400">
-                      Pricing is calculated after you choose a print shop.
-                    </p>
-                  </div>
-                ) : activeDocument.analysisError ? (
-                  <p className="flex items-start gap-1.5 text-amber-700">
-                    <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-                    {activeDocument.analysisError} The estimated page count will be used and you can
-                    edit it manually.
-                  </p>
-                ) : (
-                  <p className="flex items-center gap-1.5 text-slate-500">
-                    <LoaderCircle size={12} className="animate-spin" />
-                    Verifying page count from the rendered document…
-                  </p>
-                )}
-              </div>
-              </>
-            ) : (
+            {documents.length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
                 <FileText size={22} className="mx-auto text-slate-400" />
                 <p className="mt-2 text-sm font-medium text-slate-600">No document ready to configure</p>
                 <p className="mt-1 text-xs text-slate-400">
-                  Upload a file above, then select it to set its print specifications.
+                  Upload a file above to set its print specifications.
                 </p>
+              </div>
+            ) : (
+              <div className="max-h-[70vh] overflow-y-auto overscroll-contain pr-1">
+                <div className="space-y-4">
+                  {documents.map((doc, index) => {
+                    const docSettings = doc.settings ?? DEFAULT_PRINT_SETTINGS;
+                    return (
+                      <div
+                        key={doc.fileKey}
+                        className="rounded-lg border border-slate-200 bg-white p-3"
+                      >
+                        <div className="mb-4 flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-slate-800 sm:text-sm" title={doc.fileName}>
+                              {index + 1}. {doc.fileName}
+                            </p>
+                            <p className="mt-1 text-[10px] text-slate-400">
+                              {doc.pageCount ?? "–"} pages • {formatSize(doc.fileSize)}
+                            </p>
+                          </div>
+                          <span className="shrink-0 rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {docSettings.quantity} set(s)
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+                          <SelectField label="Paper Type" value={docSettings.paper} onChange={(value) => updateSetting(doc.fileKey, docSettings, "paper", value)} options={[...PAPER_OPTIONS]} />
+                          <div>
+                            <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">Quantity (Sets)</span>
+                            <div className="flex h-8 items-center overflow-hidden rounded-md border border-slate-300 sm:h-11">
+                              <button type="button" aria-label="Decrease quantity" disabled={docSettings.quantity <= 1} onClick={() => updateSetting(doc.fileKey, docSettings, "quantity", Math.max(1, docSettings.quantity - 1))} className="flex h-full items-center border-r border-slate-200 px-3 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">
+                                <Minus size={12} />
+                              </button>
+                              <span className="flex-1 text-center text-xs font-medium sm:text-sm">{docSettings.quantity}</span>
+                              <button type="button" aria-label="Increase quantity" disabled={docSettings.quantity >= 999} onClick={() => updateSetting(doc.fileKey, docSettings, "quantity", Math.min(999, docSettings.quantity + 1))} className="flex h-full items-center border-l border-slate-200 px-3 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">
+                                <Plus size={12} />
+                              </button>
+                            </div>
+                          </div>
+                          <SelectField label="Colour Profile" value={docSettings.color} onChange={(value) => updateSetting(doc.fileKey, docSettings, "color", value)} options={["Black & White", "Colour"]} />
+                          <SelectField label="Format / Print Sides" value={docSettings.sides} onChange={(value) => updateSetting(doc.fileKey, docSettings, "sides", value)} options={["Front only", "Front and back"]} />
+                          <SelectField label="Binding Type" value={docSettings.binding} onChange={(value) => updateSetting(doc.fileKey, docSettings, "binding", value)} options={["No binding", "Staple binding", "Spiral binding", "Comb binding"]} />
+                          <SelectField label="Page Layout (N-up)" value={docSettings.layout} onChange={(value) => updateSetting(doc.fileKey, docSettings, "layout", value)} options={[...LAYOUT_OPTIONS]} />
+                          <SelectField label="Lamination" value={docSettings.finishing} onChange={(value) => updateSetting(doc.fileKey, docSettings, "finishing", value)} options={["No extra service", "Document lamination", "Glossy cover"]} />
+                          <SelectField label="Orientation" value={docSettings.orientation} onChange={(value) => updateSetting(doc.fileKey, docSettings, "orientation", value)} options={["Portrait", "Landscape"]} />
+                          <label className="block min-w-0">
+                            <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">Page Range</span>
+                            <input value={docSettings.pageRange} onChange={(event) => updateSetting(doc.fileKey, docSettings, "pageRange", event.target.value)} placeholder="All or e.g. 1-5, 8" className="h-8 w-full rounded-md border border-slate-300 bg-white px-3 text-xs outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-11 sm:text-sm" />
+                          </label>
+                          <label className="block min-w-0">
+                            <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">Instructions</span>
+                            <input value={docSettings.instructions} onChange={(event) => updateSetting(doc.fileKey, docSettings, "instructions", event.target.value)} placeholder="e.g. staple at top-left" maxLength={300} className="h-8 w-full rounded-md border border-slate-300 bg-white px-3 text-xs outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-11 sm:text-sm" />
+                          </label>
+                        </div>
+
+                        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                          {doc.analysis ? (
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-600">
+                                <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                                  <CheckCircle2 size={12} />
+                                  {doc.analysis.pageCount} pages verified
+                                </span>
+                                <span className="text-slate-400">
+                                  Detected: {doc.analysis.detectedPaperSizes.map((size) => formatPaperSize(size)).join(", ") || "unknown"}
+                                </span>
+                                {doc.analysis.hasMixedSizes && (
+                                  <span className="font-semibold text-amber-600">mixed sizes</span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-400">Pricing is calculated after you choose a print shop.</p>
+                            </div>
+                          ) : doc.analysisError ? (
+                            <p className="flex items-start gap-1.5 text-amber-700">
+                              <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                              {doc.analysisError} The estimated page count will be used and you can edit it manually.
+                            </p>
+                          ) : (
+                            <p className="flex items-center gap-1.5 text-slate-500">
+                              <LoaderCircle size={12} className="animate-spin" />
+                              Verifying page count from the rendered document…
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </section>

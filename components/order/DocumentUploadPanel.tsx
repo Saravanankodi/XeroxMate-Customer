@@ -62,6 +62,7 @@ type DocumentUploadPanelProps = {
   onDocumentRemoved: (fileKey: string) => void;
   onPendingChange?: (items: PendingUploadItem[]) => void;
   maxFiles?: number;
+  initialFiles?: File[];
 };
 
 function getExtension(name: string) {
@@ -132,10 +133,12 @@ export default function DocumentUploadPanel({
   onDocumentRemoved,
   onPendingChange,
   maxFiles = 10,
+  initialFiles,
 }: DocumentUploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<UploadItem[]>([]);
   const [globalError, setGlobalError] = useState("");
+  const initialFilesHandled = useRef(false);
 
   useEffect(() => {
     if (!onPendingChange) return;
@@ -150,6 +153,14 @@ export default function DocumentUploadPanel({
       }));
     onPendingChange(pending);
   }, [items, onPendingChange]);
+
+  useEffect(() => {
+    if (initialFilesHandled.current) return;
+    if (!initialFiles || initialFiles.length === 0) return;
+    initialFilesHandled.current = true;
+    validateAndQueue(initialFiles);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFiles]);
 
   function updateItem(id: string, patch: Partial<UploadItem>) {
     setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));

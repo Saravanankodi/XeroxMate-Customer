@@ -57,7 +57,7 @@ export default function SignUpPage() {
         phone: normalizedPhone,
       });
 
-      router.replace("/profile");
+      router.replace("/");
       router.refresh();
     } catch (signUpError) {
       if (accountCreated) {

@@ -20,7 +20,7 @@ function getRedirectPath(value: string | null) {
     return value;
   }
 
-  return "/profile";
+  return "/";
 }
 
 export default function SignIn() {

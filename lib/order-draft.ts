@@ -95,6 +95,18 @@ const EMPTY_DRAFT: OrderDraft = {
 let cachedDraft: OrderDraft | null = null;
 const listeners = new Set<() => void>();
 
+let pendingHandoffFiles: File[] = [];
+
+export function setPendingUploadHandoff(files: File[]) {
+  pendingHandoffFiles = files;
+}
+
+export function consumePendingUploadHandoff() {
+  const files = pendingHandoffFiles;
+  pendingHandoffFiles = [];
+  return files;
+}
+
 function normalizePrintSettings(
   input: Partial<PrintSettings> | null | undefined
 ): PrintSettings | undefined {

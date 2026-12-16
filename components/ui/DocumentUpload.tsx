@@ -2,9 +2,12 @@
 "use client";
 
 import { useRef, useState, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "./Button";
 import { Upload } from "../icons";
 import { FolderSearch } from "lucide-react";
+import { useAuth } from "@/components/providers/AuthProvider";
+import { setPendingUploadHandoff } from "@/lib/order-draft";
 
 interface DocumentUploadProps {
   onFilesSelected?: (files: File[]) => void;
@@ -15,6 +18,8 @@ export default function DocumentUpload({
   onFilesSelected,
   multiple = true,
 }: DocumentUploadProps) {
+  const router = useRouter();
+  const { user, loading } = useAuth();
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
@@ -26,14 +31,22 @@ export default function DocumentUpload({
       if (!fileList) return;
 
       const selectedFiles = Array.from(fileList);
+      if (selectedFiles.length === 0) return;
+
+      if (!loading && !user) {
+        router.push("/sign-in?next=%2Forder");
+        return;
+      }
 
       setFiles((previous) =>
         multiple ? [...previous, ...selectedFiles] : selectedFiles
       );
 
       onFilesSelected?.(selectedFiles);
+      setPendingUploadHandoff(selectedFiles);
+      router.push("/order");
     },
-    [multiple, onFilesSelected]
+    [loading, multiple, onFilesSelected, router, user]
   );
 
   return (

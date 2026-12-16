@@ -150,12 +150,12 @@ export default function OrderStatusCard({
             <span className="block sm:hidden rounded-lg border border-[#DBEAFE] bg-[#EFF6FF] px-2 sm:px-2.5 py-0.5 text-base sm:text-[26px] sm:leading-9 font-semibold tracking-[-0.75px] text-[#1D4ED8]">
               #{orderId}
             </span>
-            <span
+            {/* <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs leading-4 font-bold ${statusTone}`}
             >
               <span className={`size-2 rounded-full ${statusDot}`} />
               {status}
-            </span>
+            </span> */}
 
             <span
               className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs leading-4 font-bold ${

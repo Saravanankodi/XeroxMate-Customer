@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { Bell, LogIn, LogOut } from "lucide-react";
+import { Bell, LogOut } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -90,28 +90,35 @@ export function Header() {
         {loading ? (
           <span
             aria-hidden="true"
-            className="h-5 w-16 animate-pulse rounded bg-slate-100"
+            className="h-9 w-24 animate-pulse rounded-lg bg-slate-100"
           />
         ) : user ? (
           <button
             type="button"
             onClick={handleSignOut}
             disabled={signingOut}
-            className="flex items-center gap-1.5 text-xs text-slate-700 hover:text-sky-600 disabled:opacity-60 sm:flex"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-60"
           >
-            <LogOut className="w-5 h-5 sm:w-4 sm:h-4" />
+            <LogOut className="h-4 w-4" />
             <span className="hidden sm:block">
               {signingOut ? "Signing out..." : "Sign out"}
             </span>
           </button>
         ) : (
-          <Link
-            href="/sign-in"
-            className="flex items-center gap-1.5 text-xs text-slate-700 hover:text-sky-600 sm:flex"
-          >
-            <LogIn className="w-5 h-5 sm:w-4 sm:h-4" />
-            <span className="hidden sm:block">Sign in</span>
-          </Link>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/sign-in"
+              className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
+            >
+              Log in
+            </Link>
+            <Link
+              href="/sign-up"
+              className="inline-flex h-9 items-center justify-center rounded-lg bg-primary px-3 text-sm font-semibold text-white shadow-sm transition hover:brightness-110"
+            >
+              Sign up
+            </Link>
+          </div>
         )}
       </div>
     </header>

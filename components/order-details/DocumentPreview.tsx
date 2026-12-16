@@ -125,7 +125,7 @@ export default function DocumentPreview({
             {open ? (
               <div className="space-y-4 border-t border-[#DAE2FD] bg-white p-4">
                 <div className="grid gap-4 sm:grid-cols-[150px_minmax(0,1fr)]">
-                  <div className="relative flex aspect-[3/4] w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-lg border border-[#E2E7F4] bg-[#FAF8FF] p-3 text-center">
+                  <div className="relative flex aspect-3/4 w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-lg border border-[#E2E7F4] bg-[#FAF8FF] p-3 text-center">
                     <FileImage size={28} className="text-[#2563EB]" />
                     <p className="line-clamp-2 text-xs font-semibold text-[#131B2E]">
                       {document.fileName}
@@ -147,7 +147,8 @@ export default function DocumentPreview({
                       </Badge>
                     </div>
 
-                    <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                    <dl className="relative mt-2 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                      <div className="pointer-events-none absolute inset-y-0 left-1/2 hidden w-px -translate-x-1/2 bg-[#CBD5E1] sm:block" aria-hidden="true" />
                       {specRows.map((spec) => (
                         <div
                           key={spec.label}
@@ -165,7 +166,7 @@ export default function DocumentPreview({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2 max-sm:justify-center">
+                {/* <div className="flex flex-wrap gap-2 max-sm:justify-center">
                   {document.fileUrl ? (
                     <a
                       href={document.fileUrl}
@@ -210,7 +211,7 @@ export default function DocumentPreview({
                     <Printer size={14} />
                     Print
                   </Button>
-                </div>
+                </div> */}
               </div>
             ) : null}
           </article>
