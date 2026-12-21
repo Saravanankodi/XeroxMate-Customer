@@ -99,11 +99,18 @@ export default function PaymentPage() {
       : draft.documents[0]?.fileName ?? draft.fileName ?? "Document.pdf";
   const pageCount = draft.pageCount ?? 1;
   const primarySettings = draft.documents[0]?.settings ?? draft.settings;
-  const summaryDocuments = draft.documents.map((doc) => ({
-    fileName: doc.fileName,
-    pageCount: doc.pageCount ?? 0,
-    copies: doc.settings?.quantity ?? 1,
-  }));
+  const summaryDocuments = draft.documents.map((doc) => {
+    const price =
+      doc.paperPreview && doc.pricedShopId && doc.pricedShopId === draft.shopId
+        ? doc.paperPreview.totalCost
+        : null;
+    return {
+      fileName: doc.fileName,
+      pageCount: doc.pageCount ?? 0,
+      copies: doc.settings?.quantity ?? 1,
+      price,
+    };
+  });
   const printingCost = draft.printingCost || 1.5;
   const deliveryFee = draft.deliveryFee ?? 0;
   const wrapperFee = draft.wrapperFee ?? 0;
@@ -311,7 +318,7 @@ export default function PaymentPage() {
                   platformFee={platformFee}
                 />
 
-                <div className="flex max-sm:justify-between gap-3">
+                <div className="flex justify-between">
                   <button
                     type="button"
                     onClick={() => router.push("/order/store")}
@@ -322,7 +329,7 @@ export default function PaymentPage() {
                   </button>
 
                   {isOnline ? (
-                    <div className="sm:flex-1">
+                    <div className="">
                       <PaymentButton
                         orderPayload={buildOrderPayload()}
                         mode={effectivePaymentType === "payAdvance" ? "advance" : "full"}

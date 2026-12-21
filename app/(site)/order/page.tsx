@@ -54,7 +54,7 @@ function SelectField({ label, value, options, onChange }: SelectFieldProps) {
         <select
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          className="h-8 sm:h-11 w-full appearance-none rounded-md border border-slate-300 bg-white px-2 pr-5 text-xs text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:px-3 sm:pr-9 sm:text-sm"
+          className="h-7 sm:h-9 w-full appearance-none rounded-md border border-slate-300 bg-white px-2 pr-5 text-xs text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:px-3 sm:pr-9 sm:text-sm"
         >
           {options.map((option) => (
             <option key={option} value={option}>
@@ -189,7 +189,7 @@ export default function SpecificationsPage() {
         <section className="mb-4 flex-col justify-between gap-4 sm:mb-6 sm:flex sm:border-b sm:border-slate-200 sm:bg-white sm:px-5 sm:py-3 md:flex-row md:items-center">
           <div className="mb-2 sm:mb-0">
             <h1 className="text-2xl font-bold sm:tracking-tight">
-              <span className="hidden sm:block">Configure</span> Document Customization
+              <span className="hidden sm:inline">Configure</span> Document Customization
             </h1>
             <p className="mt-1 hidden text-sm text-slate-500 sm:block">
               Fine-tune print paper stock, binding, duplex options, and volume specifications.
@@ -336,7 +336,7 @@ export default function SpecificationsPage() {
                 </p>
               </div>
             ) : (
-              <div className="max-h-[70vh] overflow-y-auto overscroll-contain pr-1">
+              <div className="sm:max-h-[70vh] sm:overflow-y-auto overscroll-contain pr-1">
                 <div className="space-y-4">
                   {documents.map((doc, index) => {
                     const docSettings = doc.settings ?? DEFAULT_PRINT_SETTINGS;
@@ -374,7 +374,7 @@ export default function SpecificationsPage() {
                             </div>
                           </div>
                           <SelectField label="Colour Profile" value={docSettings.color} onChange={(value) => updateSetting(doc.fileKey, docSettings, "color", value)} options={["Black & White", "Colour"]} />
-                          <SelectField label="Format / Print Sides" value={docSettings.sides} onChange={(value) => updateSetting(doc.fileKey, docSettings, "sides", value)} options={["Front only", "Front and back"]} />
+                          <SelectField label="Print Sides" value={docSettings.sides} onChange={(value) => updateSetting(doc.fileKey, docSettings, "sides", value)} options={["Front only", "Front and back"]} />
                           <SelectField label="Binding Type" value={docSettings.binding} onChange={(value) => updateSetting(doc.fileKey, docSettings, "binding", value)} options={["No binding", "Staple binding", "Spiral binding", "Comb binding"]} />
                           <SelectField label="Page Layout (N-up)" value={docSettings.layout} onChange={(value) => updateSetting(doc.fileKey, docSettings, "layout", value)} options={[...LAYOUT_OPTIONS]} />
                           <SelectField label="Lamination" value={docSettings.finishing} onChange={(value) => updateSetting(doc.fileKey, docSettings, "finishing", value)} options={["No extra service", "Document lamination", "Glossy cover"]} />
@@ -387,36 +387,6 @@ export default function SpecificationsPage() {
                             <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">Instructions</span>
                             <input value={docSettings.instructions} onChange={(event) => updateSetting(doc.fileKey, docSettings, "instructions", event.target.value)} placeholder="e.g. staple at top-left" maxLength={300} className="h-8 w-full rounded-md border border-slate-300 bg-white px-3 text-xs outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-11 sm:text-sm" />
                           </label>
-                        </div>
-
-                        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-                          {doc.analysis ? (
-                            <div className="space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-600">
-                                <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
-                                  <CheckCircle2 size={12} />
-                                  {doc.analysis.pageCount} pages verified
-                                </span>
-                                <span className="text-slate-400">
-                                  Detected: {doc.analysis.detectedPaperSizes.map((size) => formatPaperSize(size)).join(", ") || "unknown"}
-                                </span>
-                                {doc.analysis.hasMixedSizes && (
-                                  <span className="font-semibold text-amber-600">mixed sizes</span>
-                                )}
-                              </div>
-                              <p className="text-[11px] text-slate-400">Pricing is calculated after you choose a print shop.</p>
-                            </div>
-                          ) : doc.analysisError ? (
-                            <p className="flex items-start gap-1.5 text-amber-700">
-                              <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-                              {doc.analysisError} The estimated page count will be used and you can edit it manually.
-                            </p>
-                          ) : (
-                            <p className="flex items-center gap-1.5 text-slate-500">
-                              <LoaderCircle size={12} className="animate-spin" />
-                              Verifying page count from the rendered document…
-                            </p>
-                          )}
                         </div>
                       </div>
                     );

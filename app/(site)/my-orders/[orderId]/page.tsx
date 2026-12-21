@@ -391,6 +391,13 @@ async function handleReview(review: {
 
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           <div className="min-w-0 space-y-4 lg:col-span-8">
+            <div className="block sm:hidden">
+              <PickupTokenCard
+                otp={order.pickupOtp}
+                orderId={order.id}
+                active={currentStage >= 4 && currentStage < 5 && !isInactive}
+              />
+            </div>
             <SpoolerTimeline
               currentStage={currentStage}
               updatedAt={timelineUpdatedAt}
@@ -404,11 +411,13 @@ async function handleReview(review: {
           </div>
 
           <aside className="min-w-0 space-y-4 lg:col-span-4">
-            <PickupTokenCard
-              otp={order.pickupOtp}
-              orderId={order.id}
-              active={currentStage >= 4 && currentStage < 5 && !isInactive}
-            />
+            <div className="hidden sm:block">
+              <PickupTokenCard
+                otp={order.pickupOtp}
+                orderId={order.id}
+                active={currentStage >= 4 && currentStage < 5 && !isInactive}
+              />
+            </div>
 
             <PaymentBreakdown
               documentCost={printingCost}

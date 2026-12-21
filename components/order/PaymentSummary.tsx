@@ -4,6 +4,7 @@ type SummaryDocument = {
   fileName: string;
   pageCount: number;
   copies: number;
+  price?: number | null;
 };
 
 type PaymentSummaryProps = {
@@ -120,14 +121,18 @@ export default function PaymentSummary({
                     {index + 1}. {doc.fileName}
                   </p>
                   <p className="mt-1 text-xs leading-4 text-[#444651]">
-                    {doc.pageCount} printed pages · {doc.copies}{" "}
+                    {doc.pageCount} printed pages A� {doc.copies}{" "}
                     {doc.copies === 1 ? "set" : "sets"}
                   </p>
                 </div>
+
+                <p className="shrink-0 text-sm font-semibold leading-5 text-[#00236F]">
+                  {doc.price == null ? "—" : formatINR(doc.price)}
+                </p>
               </div>
             ))
           ) : (
-            <div className="flex flex-col gap-4 rounded-lg bg-white p-2 shadow-sm sm:flex-row sm:items-start sm:p-4">
+            <div className="flex items-start gap-3 rounded-lg bg-white p-2 shadow-sm sm:p-4">
               <div className="hidden sm:flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#1E3A8A] text-[#90A8FF]">
                 <FileText size={18} strokeWidth={1.8} />
               </div>
@@ -137,10 +142,14 @@ export default function PaymentSummary({
                   {fileName}
                 </p>
                 <p className="mt-1 text-xs leading-4 text-[#444651]">
-                  {pageCount} printed pages · {copyCount}{" "}
-                  {copyCount === 1 ? "copy" : "copies"} · {printMode}
+                  {pageCount} printed pages A� {copyCount}{" "}
+                  {copyCount === 1 ? "copy" : "copies"} A� {printMode}
                 </p>
               </div>
+
+              <p className="shrink-0 text-sm font-semibold leading-5 text-[#00236F]">
+                {formatINR(printingCost)}
+              </p>
             </div>
           )}
 

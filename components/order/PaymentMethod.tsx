@@ -91,7 +91,7 @@ export default function PaymentMethod({
                 selected
                   ? "bg-[#F2F3FF]"
                   : "bg-white hover:bg-[#FAF8FF]"
-              } ${isDisabled ? "cursor-not-allowed opacity-70" : ""}`}
+              } ${isDisabled ? "cursor-not-allowed line-through opacity-70" : ""}`}
             >
               <span
                 className={`hidden sm:flex size-8 shrink-0 items-center justify-center rounded-full transition ${

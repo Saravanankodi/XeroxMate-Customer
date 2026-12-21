@@ -93,9 +93,9 @@ export default function DocumentPreview({
 
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-2">
-                  <Badge tone="info" size="sm">
+                  {/* <Badge tone="info" size="sm">
                     Document {index + 1}
-                  </Badge>
+                  </Badge> */}
                   {open ? (
                     <Badge tone="success" size="sm">
                       Viewing
@@ -124,8 +124,8 @@ export default function DocumentPreview({
 
             {open ? (
               <div className="space-y-4 border-t border-[#DAE2FD] bg-white p-4">
-                <div className="grid gap-4 sm:grid-cols-[150px_minmax(0,1fr)]">
-                  <div className="relative flex aspect-3/4 w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-lg border border-[#E2E7F4] bg-[#FAF8FF] p-3 text-center">
+                <div className="grid gap-4">
+                  {/* <div className="relative flex aspect-3/4 w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-lg border border-[#E2E7F4] bg-[#FAF8FF] p-3 text-center">
                     <FileImage size={28} className="text-[#2563EB]" />
                     <p className="line-clamp-2 text-xs font-semibold text-[#131B2E]">
                       {document.fileName}
@@ -133,7 +133,7 @@ export default function DocumentPreview({
                     <p className="text-[11px] text-[#64748B]">
                       {pageCount} {pageCount === 1 ? "page" : "pages"}
                     </p>
-                  </div>
+                  </div> */}
 
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] pb-2">
@@ -218,9 +218,9 @@ export default function DocumentPreview({
         );
       })}
 
-      <p className="text-[11px] leading-4 text-[#94A3B8]">
+      {/* <p className="text-[11px] leading-4 text-[#94A3B8]">
         Order reference: {orderId}
-      </p>
+      </p> */}
     </div>
   );
 }

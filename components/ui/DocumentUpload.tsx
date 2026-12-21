@@ -50,7 +50,7 @@ export default function DocumentUpload({
   );
 
   return (
-    <section className="w-full max-h-screen max-w-140 rounded-2xl border border-slate-200 bg-white p-3 text-slate-900 shadow-lg shadow-slate-200/50 sm:p-5 md:rounded-3xl">
+    <section className="w-full max-h-screen m-auto max-w-140 rounded-2xl border border-slate-200 bg-white p-3 text-slate-900 shadow-lg shadow-slate-200/50 sm:p-5 md:rounded-3xl">
       <input
         ref={inputRef}
         type="file"

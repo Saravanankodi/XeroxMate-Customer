@@ -402,12 +402,12 @@ export default function DocumentUploadPanel({
           </div>
         )} */}
 
-        {/* {items.length > 0 && (
+        {items.length > 0 && (
           <div className="mt-4 space-y-2">
             {items.map((item) => (
               <div key={item.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                 <div className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 max-sm:max-w-50 flex-1">
                     <p className="truncate text-sm font-medium text-slate-800">{item.file.name}</p>
                     <p className="mt-0.5 text-xs text-slate-500">
                       {formatSize(item.file.size)}
@@ -455,7 +455,7 @@ export default function DocumentUploadPanel({
               </div>
             ))}
           </div>
-        )} */}
+        )}
 
         <div className="mt-5 flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-xs text-slate-400">Supported:</span>

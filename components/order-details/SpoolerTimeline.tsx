@@ -41,11 +41,11 @@ export default function SpoolerTimeline({
           </p>
         </div>
 
-        {queuePosition > 0 && (
+        {/* {queuePosition > 0 && (
           <span className="rounded border border-[#E2E8F0] bg-[#F1F5F9] px-2.5 py-1 text-xs leading-4 font-medium text-[#64748B]">
             Queue Position: #{queuePosition} in Line
           </span>
-        )}
+        )} */}
       </div>
 
       <div className="relative flex flex-col gap-4 sm:grid sm:grid-cols-6 sm:gap-4 sm:pt-1">
