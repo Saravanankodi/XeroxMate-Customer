@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { AuthProvider } from "@/components/providers/AuthProvider";
+import AndroidBackHandler from "@/components/AndroidBackHandler";
 
 import "./globals.css";
 
@@ -22,6 +23,7 @@ export default function RootLayout({
     <html lang="en">
       <body>
         <AuthProvider>{children}</AuthProvider>
+        <AndroidBackHandler />
       </body>
     </html>
   );
