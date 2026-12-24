@@ -1,7 +1,8 @@
 
 "use client";
 
-import { PrintShop } from "@/data/store-types";
+import type { PrintShopApi } from "@/types/shop";
+import type { UploadedDocumentDraft } from "@/lib/order-draft";
 import {
   ArrowRight,
   ArrowLeft,
@@ -11,29 +12,30 @@ import {
   BadgeCheck,
 } from "lucide-react";
 
+import { computeOrderAmounts } from "@/lib/pricing";
+
 
 
 type OrderSummaryProps = {
-  shop: PrintShop;
-  fileName: string;
-  pageCount: number;
-  quantity?: number;
+  shop: PrintShopApi;
+  documents: UploadedDocumentDraft[];
+  printingCost: number;
   onContinue: () => void;
   onBack: () => void;
 };
 
 export default function OrderSummary({
   shop,
-  fileName,
-  pageCount,
-  quantity = 1,
+  documents,
+  printingCost,
   onContinue,
   onBack,
 }: OrderSummaryProps) {
-  const printCost = shop.printCost * pageCount * quantity;
-  const subsidy = 0;
-  const tax = 0;
-  const total = Math.max(0, printCost - subsidy + tax);
+  const totalPages = documents.reduce((sum, doc) => sum + (doc.pageCount ?? 0), 0);
+  const printCost = printingCost;
+  const { platformFee, totalAmount: total } = computeOrderAmounts({
+    printingCost: printCost,
+  });
 
   return (
     <aside className="sm:rounded-2xl rounded-lg border border-slate-200 bg-white p-3 shadow-sm sm:p-5">
@@ -61,51 +63,65 @@ export default function OrderSummary({
       <div className="rounded-xl bg-indigo-50 p-3">
         <div className="mb-2 flex items-center justify-between gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-            Configured File
+            Configured Files
           </span>
 
           <span className="text-[11px] font-semibold text-blue-700">
-            1 file attached
+            {documents.length} file{documents.length === 1 ? "" : "s"} attached
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <div className="hidden sm:block shrink-0 rounded-lg bg-blue-950 p-2.5 text-white">
-            <FileText size={17} />
-          </div>
+        <div className="space-y-2">
+          {documents.length === 0 && (
+            <p className="text-[11px] text-slate-500">No files selected</p>
+          )}
 
-          <div className="min-w-0 flex-1">
-            <p className="break-all text-[11px] font-semibold text-slate-800">
-              {fileName || "Document.pdf"}
-            </p>
-            <p className="mt-1 text-[11px] text-slate-500">
-              {pageCount} pages · Black & White · Duplex · {quantity} {quantity === 1 ? "Copy" : "Copies"}
-            </p>
-          </div>
+          {documents.map((doc, index) => {
+            const quantity = doc.settings?.quantity ?? 1;
+            const color = doc.settings?.color === "Colour" ? "Colour" : "Black & White";
+            const sides = doc.settings?.sides === "Front and back" ? "Duplex" : "Single";
+            const docCost =
+              doc.paperPreview && doc.pricedShopId === shop.id
+                ? doc.paperPreview.totalCost
+                : null;
+            return (
+              <div key={doc.fileKey} className="flex items-center gap-2.5 rounded-lg bg-white/70 p-2">
+                <div className="hidden sm:block shrink-0 rounded-lg bg-blue-950 p-2 text-white">
+                  <FileText size={14} />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <p className="break-all text-[11px] font-semibold text-slate-800">
+                    {index + 1}. {doc.fileName}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {doc.pageCount ?? 0} pages · {color} · {sides} · {quantity}{" "}
+                    {quantity === 1 ? "set" : "sets"}
+                  </p>
+                </div>
+
+                <p className="shrink-0 text-[11px] font-bold text-blue-900">
+                  {docCost === null ? "—" : `₹${docCost.toFixed(2)}`}
+                </p>
+              </div>
+            );
+          })}
         </div>
       </div>
 
       <div className="my-4 space-y-3 text-xs">
         <div className="flex items-center justify-between gap-3">
           <span className="text-secoundry">
-            Laser Print Cost ({pageCount} pages A× {quantity}{" "}
-            {quantity === 1 ? "set" : "sets"})
+            Laser Print Cost ({totalPages} pages)
           </span>
           <b>₹{printCost.toFixed(2)}</b>
         </div>
 
         <div className="flex items-center justify-between gap-3">
           <span className="text-secondary">
-            Campus Student Subsidy
+            Platform Fee (4%)
           </span>
-          <b className="text-emerald-700">
-            −₹{subsidy.toFixed(2)} (Waived)
-          </b>
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-secondary">GST (included)</span>
-          <b>₹{tax.toFixed(2)}</b>
+          <b>₹{platformFee.toFixed(2)}</b>
         </div>
       </div>
 

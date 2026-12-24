@@ -1,0 +1,61 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Existing customer profile data (preserved).
+    match /customer/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+
+      match /address/{addressId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      match /notification/{notificationId} {
+        allow read: if isOwner(uid);
+        allow update: if isOwner(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+        allow create, delete: if false;
+      }
+    }
+
+    // Shops are managed server-side (Admin SDK). Public/authenticated client reads are optional;
+    // keep disabled by default because the app uses server API routes.
+    match /shops/{shopId} {
+      allow read: if false;
+      allow write: if false;
+    }
+
+    // Orders are created and mutated only by trusted server code.
+    // Client reads are restricted to the owning customer for defense-in-depth.
+    match /orders/{orderId} {
+      allow read: if signedIn() && resource.data.customerId == request.auth.uid;
+      allow create, update, delete: if false;
+
+      match /documents/{documentId} {
+        allow read: if signedIn() && resource.data.customerId == request.auth.uid;
+        allow create, update, delete: if false;
+      }
+    }
+
+    // Payment records are server-only. No client writes; owner reads allowed for defense-in-depth.
+    match /payments/{paymentId} {
+      allow read: if signedIn() && resource.data.customerId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // Webhook idempotency/audit records are server-only.
+    match /webhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+  }
+}

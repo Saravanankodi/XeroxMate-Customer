@@ -1,15 +1,14 @@
-
 "use client";
 
 import { useState } from "react";
 import { Check, Plus, RotateCcw } from "lucide-react";
-import { SavedAddress } from "../profile";
 
+import type { SavedAddress } from "../profile";
 
 const emptyForm = {
   label: "Home",
   name: "",
-  phone: "",
+  contactNumber: "",
   building: "",
   street: "",
   area: "",
@@ -18,6 +17,8 @@ const emptyForm = {
   isDefault: false,
 };
 
+type AddressForm = typeof emptyForm;
+
 type Props = {
   addresses: SavedAddress[];
   editingAddress: SavedAddress | null;
@@ -25,38 +26,38 @@ type Props = {
   onCancelEdit: () => void;
 };
 
+function toForm(address: SavedAddress): AddressForm {
+  return {
+    label: address.label,
+    name: address.name,
+    contactNumber: address.contactNumber,
+    building: address.building,
+    street: address.street,
+    area: address.area,
+    city: address.city,
+    pin: address.pin,
+    isDefault: address.isDefault,
+  };
+}
+
 export default function AddAddressForm({
   addresses,
   editingAddress,
   onSave,
   onCancelEdit,
 }: Props) {
-  const [form, setForm] = useState(() =>
-    editingAddress
-      ? {
-          label: editingAddress.label,
-          name: editingAddress.name,
-          phone: editingAddress.phone,
-          building: editingAddress.building,
-          street: editingAddress.street,
-          area: editingAddress.area,
-          city: editingAddress.city,
-          pin: editingAddress.pin,
-          isDefault: editingAddress.isDefault,
-        }
-      : emptyForm,
+  const [form, setForm] = useState<AddressForm>(() =>
+    editingAddress ? toForm(editingAddress) : emptyForm
   );
   const [message, setMessage] = useState("");
 
-  function update(field: keyof typeof form, value: string | boolean) {
+  function update(field: keyof AddressForm, value: string | boolean) {
     setForm((current) => ({ ...current, [field]: value }));
     setMessage("");
   }
 
-  function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    if (!/^\d{10}$/.test(form.phone.replace(/\D/g, ""))) {
+  function addAddress() {
+    if (!/^\d{10}$/.test(form.contactNumber.replace(/\D/g, ""))) {
       setMessage("Enter a valid 10-digit mobile number.");
       return;
     }
@@ -68,7 +69,10 @@ export default function AddAddressForm({
 
     const address: SavedAddress = {
       ...form,
+      contactNumber: form.contactNumber.replace(/\D/g, ""),
       id: editingAddress?.id ?? crypto.randomUUID(),
+      createdAt: editingAddress?.createdAt ?? null,
+      updatedAt: editingAddress?.updatedAt ?? null,
       isDefault:
         form.isDefault ||
         addresses.length === 0 ||
@@ -78,6 +82,13 @@ export default function AddAddressForm({
     onSave(address);
     setForm(emptyForm);
     setMessage("");
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+      event.preventDefault();
+      addAddress();
+    }
   }
 
   const inputClass =
@@ -110,7 +121,7 @@ export default function AddAddressForm({
         </div>
       </div>
 
-      <form onSubmit={submit} className="mt-4 space-y-4">
+      <div className="mt-4 space-y-4" onKeyDown={handleKeyDown}>
         <fieldset>
           <legend className="text-xs font-bold uppercase tracking-[0.6px] text-slate-600">
             Address Label *
@@ -158,8 +169,8 @@ export default function AddAddressForm({
               id="address-phone"
               required
               type="tel"
-              value={form.phone}
-              onChange={(e) => update("phone", e.target.value)}
+              value={form.contactNumber}
+              onChange={(e) => update("contactNumber", e.target.value)}
               placeholder="10-digit mobile number"
               className={inputClass}
             />
@@ -271,14 +282,15 @@ export default function AddAddressForm({
             {editingAddress ? "Cancel" : "Clear"}
           </button>
           <button
-            type="submit"
+            type="button"
+            onClick={addAddress}
             className="flex items-center gap-2 rounded-xl bg-blue-900 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-blue-800"
           >
             <Check size={14} />
-            {editingAddress ? "Update " : "Save "}
+            {editingAddress ? "Update Address" : "Add Address"}
           </button>
         </div>
-      </form>
+      </div>
     </section>
   );
 }

@@ -3,7 +3,16 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import {
+  createUserWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  updateProfile,
+} from "firebase/auth";
+
 import { Button, Card, Checkbox, Input } from "@/components/ui";
+import { getFirebaseAuth } from "@/lib/firebase/client";
+import { getFirebaseAuthErrorMessage } from "@/lib/firebase/errors";
+import { createServerSession } from "@/lib/firebase/session-client";
 
 export default function SignUpPage() {
   const router = useRouter();
@@ -11,6 +20,55 @@ export default function SignUpPage() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+
+    const normalizedPhone = phone.replace(/\D/g, "");
+
+    if (!/^\d{10}$/.test(normalizedPhone)) {
+      setError("Enter a valid 10-digit mobile number.");
+      return;
+    }
+
+    setLoading(true);
+    let accountCreated = false;
+
+    try {
+      const credential = await createUserWithEmailAndPassword(
+        getFirebaseAuth(),
+        email.trim(),
+        password
+      );
+
+      accountCreated = true;
+
+      await updateProfile(credential.user, {
+        displayName: name.trim(),
+      });
+
+      const idToken = await credential.user.getIdToken(true);
+
+      await createServerSession(idToken, {
+        name: name.trim(),
+        phone: normalizedPhone,
+      });
+
+      router.replace("/");
+      router.refresh();
+    } catch (signUpError) {
+      if (accountCreated) {
+        await firebaseSignOut(getFirebaseAuth()).catch(() => undefined);
+      }
+
+      setError(getFirebaseAuthErrorMessage(signUpError));
+    } finally {
+      setLoading(false);
+    }
+  }
 
   return (
     <main className="flex w-full items-center justify-center p-4">
@@ -23,13 +81,7 @@ export default function SignUpPage() {
           Upload documents, compare print shops and skip the queue.
         </p>
 
-        <form
-          className="space-y-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            router.push("/sign-in");
-          }}
-        >
+        <form className="space-y-5" onSubmit={submit}>
           <Input
             label="Full Name"
             name="name"
@@ -81,7 +133,13 @@ export default function SignUpPage() {
             required
           />
 
-          <Button type="submit" fullWidth>
+          {error && (
+            <p role="alert" className="rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-700">
+              {error}
+            </p>
+          )}
+
+          <Button type="submit" fullWidth loading={loading}>
             Create Account
           </Button>
         </form>

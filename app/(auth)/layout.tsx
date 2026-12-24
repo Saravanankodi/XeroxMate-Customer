@@ -27,8 +27,8 @@ export default function AuthLayout({
   children: React.ReactNode;
 }) {
   return (
-    <section className="max-h-screen overflow-hidden flex w-full flex-col items-center justify-center gap-8 p-5 lg:flex-row lg:gap-4 lg:py-10">
-            <div className="w-full max-w-2xl space-y-5 lg:flex-1">
+    <section className="max-h-screen h-screen  overflow-hidden flex w-full flex-col items-center justify-center gap-8 p-5 lg:flex-row lg:gap-4 lg:py-10">
+            <div className="hidden lg:block w-full max-w-2xl space-y-5 lg:flex-1">
                 <Label dot dotColor='bg-success'>
                     Tamil Nadu&apos;s #1 Digital Printing Network
                 </Label>

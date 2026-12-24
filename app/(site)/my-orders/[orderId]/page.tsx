@@ -1,14 +1,13 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Plus, RefreshCw } from "lucide-react";
 
 import OrderStatusCard from "@/components/order-details/OrderStatusCard";
 import SpoolerTimeline from "@/components/order-details/SpoolerTimeline";
-import DocumentInspection from "@/components/order-details/DocumentInspection";
-import PrintSpecification from "@/components/order-details/PrintSpecification";
+import OrderDocumentPanel from "@/components/order-details/OrderDocumentPanel";
 import PickupTokenCard from "@/components/order-details/PickupTokenCard";
 import PaymentBreakdown from "@/components/order-details/PaymentBreakdown";
 import ReviewPanel from "@/components/order-details/ReviewPanel";
@@ -16,31 +15,61 @@ import AssignedPrintShop from "@/components/order-details/AssignedPrintShop";
 
 import type {
   OrderDetails,
+  OrderDocumentDetail,
   PrintSpecification as PrintSpecificationType,
 } from "@/types/order-details";
-import { sampleOrders } from "@/types/order";
-import { useOrderDraft } from "@/lib/order-draft";
-import { usePlacedOrders } from "@/lib/placed-orders";
 import {
-  markOrderCancelled,
-  useCancelledOrderIds,
-} from "@/lib/cancelled-orders";
+  type ApiOrder,
+  type ApiOrderDocument,
+  OrdersApiError,
+  cancelOrderApi,
+  fetchOrderDetail,
+  paymentStatusLabel,
+} from "@/lib/orders-api";
 
 const stageByStatus: Record<string, number> = {
+  pending_payment: 0,
+  payment_failed: 0,
+  placed: 0,
   awaiting_acceptance: 0,
+  accepted: 1,
+  confirmed: 1,
   processing: 2,
+  printing: 2,
+  in_progress: 2,
+  ready: 4,
   ready_for_pickup: 4,
+  out_for_delivery: 4,
+  handed_over: 5,
+  delivered: 5,
   completed: 5,
+  rejected: 0,
   cancelled: 0,
+  canceled: 0,
 };
 
 const labelByStatus: Record<string, string> = {
-  awaiting_acceptance: "New Order · Awaiting Acceptance",
-  processing: "Processing · Printing",
+  pending_payment: "Awaiting Payment",
+  payment_failed: "Payment Failed",
+  placed: "New Order - Placed",
+  awaiting_acceptance: "New Order - Awaiting Acceptance",
+  accepted: "Accepted - Queued",
+  confirmed: "Confirmed - Queued",
+  processing: "Processing - Printing",
+  printing: "Printing in Progress",
+  in_progress: "Printing in Progress",
+  ready: "Ready for Pickup",
   ready_for_pickup: "Ready for Pickup",
+  out_for_delivery: "Out for Delivery",
+  handed_over: "Handed Over",
+  delivered: "Delivered",
   completed: "Completed",
+  rejected: "Rejected",
   cancelled: "Cancelled",
+  canceled: "Cancelled",
 };
+
+const INACTIVE_STATUSES = new Set(["rejected", "cancelled", "canceled"]);
 
 const IST_OFFSET = 5.5 * 60 * 60 * 1000;
 
@@ -69,93 +98,29 @@ function formatDate(value?: string) {
   const period = parts.hours24 >= 12 ? "pm" : "am";
   const hours = parts.hours24 % 12 || 12;
 
-  return `${parts.day}/${parts.month}/${parts.year}, ${hours}:${parts.minutes}:${parts.seconds} ${period}`;
+  return `${parts.day}/${parts.month}/${parts.year}, ${hours}:${parts.minutes} ${period}`;
 }
 
 function formatShortDate(value?: string) {
   const parts = toIstParts(value);
-  if (!parts) return value ?? "Not available";
+  if (!parts) return value ?? "Just now";
 
   const period = parts.hours24 >= 12 ? "pm" : "am";
   const hours = parts.hours24 % 12 || 12;
 
-  return `${parts.day}/${parts.month} ${hours}:${parts.minutes} ${period}`;
+  return `${parts.day}/${parts.month}, ${hours}:${parts.minutes} ${period}`;
 }
 
-function OrderDetailsContent() {
-  const params = useParams<{ orderId: string }>();
-  const { draft } = useOrderDraft();
-  const placedOrders = usePlacedOrders();
-  const cancelledIds = useCancelledOrderIds();
-  const orderId = params.orderId;
-  const sampleOrder =
-    sampleOrders.find((order) => order.id === orderId) ??
-    placedOrders.find((order) => order.id === orderId);
+function formatFileSize(bytes?: number) {
+  if (!bytes || bytes <= 0) return "-";
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
-  const cancelled =
-    sampleOrder?.status === "cancelled" || cancelledIds.includes(orderId);
-  const [reviewSubmitted, setReviewSubmitted] = useState(false);
-
-  const draftTotal =
-    (draft.printingCost || 1.5) + draft.deliveryFee + draft.wrapperFee;
-  const total = sampleOrder?.total ?? draftTotal;
-  const sampleBalance = sampleOrder?.balanceDue ?? total;
-  const [paymentComplete, setPaymentComplete] = useState(sampleBalance === 0);
-  const balance = paymentComplete ? 0 : sampleBalance;
-  const currentStage = cancelled
-    ? 0
-    : sampleOrder
-      ? (stageByStatus[sampleOrder.status] ?? 0)
-      : 0;
-  const reviewUnlocked = currentStage >= 4 && !cancelled;
-
-  const order: OrderDetails = {
-    id: orderId,
-    createdAt: formatDate(sampleOrder?.submittedAt),
-    status: cancelled
-      ? "Cancelled"
-      : sampleOrder
-        ? (labelByStatus[sampleOrder.status] ?? "New Order · Awaiting Acceptance")
-        : "New Order · Awaiting Acceptance",
-    paymentStatus: cancelled
-      ? "Refunded"
-      : paymentComplete
-        ? "Paid"
-        : (sampleOrder?.paymentMethod ?? "Unpaid"),
-    balance,
-    total,
-    documentName:
-      sampleOrder?.documentName ??
-      (sampleOrder
-        ? "Document.pdf"
-        : (draft.fileName ?? "SaravananK(UIUX).pdf")),
-    documentPages:
-      sampleOrder?.documentPages ?? (sampleOrder ? 1 : draft.pageCount),
-    documentSize:
-      sampleOrder?.documentSize ??
-      (sampleOrder
-        ? "Unknown"
-        : draft.fileSize
-          ? `${(draft.fileSize / (1024 * 1024)).toFixed(2)} MB`
-          : "0.2 MB (194 KB)"),
-    pickupOtp: String(sampleOrder?.pickupPin ?? "8492"),
-    shopName: sampleOrder?.shopName ?? draft.shopName ?? "Tamil Printers",
-    shopAddress:
-      sampleOrder?.shopAddress ??
-      (sampleOrder
-        ? "Address unavailable"
-        : (draft.shopAddress ??
-          "No. 4, Bismi Nagar, Baburajapuram, Kumbakonam, Tamil Nadu, 612302")),
-    shopPhone: "9092579480",
-    shopRating: sampleOrder?.rating ?? 5.0,
-  };
-
-  const settings = sampleOrder ? sampleOrder.settings : draft.settings;
-  const fulfillment = sampleOrder
-    ? (sampleOrder.fulfillment ?? "pickup")
-    : draft.fulfillment;
-
-  const specification: PrintSpecificationType = {
+function mapDocumentSpecification(
+  settings: ApiOrderDocument["settings"] | undefined,
+  fulfillmentMode: ApiOrder["fulfillmentMode"]
+): PrintSpecificationType {
+  return {
     paper: settings?.paper ?? "A4 Paper",
     printType: settings?.color ?? "Black & White",
     sides: settings?.sides ?? "Front Only",
@@ -165,26 +130,220 @@ function OrderDetailsContent() {
     pageLayout: settings?.layout ?? "1 Page / Sheet",
     binding: settings?.binding ?? "None",
     extras: settings?.finishing ?? "None",
-    deliveryOption: fulfillment === "delivery" ? "Delivery" : "Pickup",
+    deliveryOption: fulfillmentMode === "delivery" ? "Delivery" : "Pickup",
   };
+}
 
-  const queuePosition = currentStage < 5 ? (sampleOrder ? 2 : 1) : 0;
+function OrderDetailsContent() {
+  const params = useParams<{ orderId: string }>();
+  const orderId = params.orderId;
 
-  function handleCancel() {
-    markOrderCancelled(order.id);
+  const [orderData, setOrderData] = useState<ApiOrder | null>(null);
+  const [documents, setDocuments] = useState<ApiOrderDocument[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadOrder() {
+      try {
+        const result = await fetchOrderDetail(orderId);
+        if (cancelled) return;
+        setOrderData(result.order);
+        setDocuments(result.documents);
+        setReviewSubmitted(Boolean(result.order.review));
+        setError(null);
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof OrdersApiError && err.status === 401) {
+          setError("Please sign in to view this order.");
+        } else if (err instanceof OrdersApiError && err.status === 404) {
+          setError("Order not found.");
+        } else {
+          setError(err instanceof Error ? err.message : "Unable to load order.");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    void loadOrder();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId, refreshKey]);
+
+  function refreshOrder() {
+    setRefreshKey((key) => key + 1);
   }
 
-  function handlePay() {
-    setPaymentComplete(true);
+  if (loading) {
+    return (
+      <div className="flex flex-1 flex-col bg-[#FAF8FF] text-slate-800">
+        <main className="mx-auto w-full max-w-screen flex-1 space-y-3 px-4 py-3 sm:py-6 sm:px-6 lg:px-8">
+          <div className="h-8 w-48 animate-pulse rounded bg-slate-200" />
+          <div className="mt-6 h-32 animate-pulse rounded-xl bg-white" />
+          <div className="mt-5 h-64 animate-pulse rounded-xl bg-white" />
+        </main>
+      </div>
+    );
+  }
+
+  if (error || !orderData) {
+    return (
+      <div className="flex flex-1 flex-col bg-[#FAF8FF] text-slate-800">
+        <main className="mx-auto w-full max-w-screen flex-1 px-4 py-10 sm:px-6 lg:px-8">
+          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+            <p className="font-semibold text-slate-800">
+              {error ?? "Order not found."}
+            </p>
+            <Link
+              href="/my-orders"
+              className="mt-4 inline-flex items-center justify-center rounded-lg bg-[#0072E4] px-4 py-2 text-sm font-semibold text-white transition hover:brightness-105"
+            >
+              Back to My Orders
+            </Link>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const rawStatus = String(orderData.orderStatus ?? "").toLowerCase();
+  const isInactive = INACTIVE_STATUSES.has(rawStatus);
+  const isCancelled = rawStatus === "cancelled" || rawStatus === "canceled";
+  const isRejected = rawStatus === "rejected";
+
+  const fulfillmentStep =
+    typeof orderData.fulfillmentStep === "number"
+      ? Math.max(0, Math.min(5, orderData.fulfillmentStep))
+      : null;
+
+  const currentStage = isInactive
+    ? 0
+    : (fulfillmentStep ?? stageByStatus[rawStatus] ?? 0);
+ const reviewUnlocked = rawStatus === "completed";
+
+  const total = orderData.totalAmount ?? 0;
+  const balance = orderData.balanceDue ?? 0;
+  const printingCost = orderData.pricing?.printingCost ?? total;
+  const deliveryFee = orderData.pricing?.deliveryFee ?? 0;
+  const wrapperFee = orderData.pricing?.wrapperFee ?? 0;
+  const platformFee = orderData.pricing?.platformFee ?? 0;
+  const primaryDoc = documents[0];
+
+  const documentName =
+    documents.length > 1
+      ? `${documents.length} documents`
+      : (primaryDoc?.fileName ?? "Document.pdf");
+  const documentPages =
+    documents.reduce((sum, doc) => sum + (doc.pageCount ?? 0), 0) ||
+    orderData.documentCount;
+  const documentSize = formatFileSize(primaryDoc?.fileSize);
+
+  const statusLabel = isRejected
+    ? "Rejected"
+    : isCancelled
+      ? "Cancelled"
+      : (labelByStatus[rawStatus] ??
+        "New Order - Awaiting Acceptance");
+
+  const fulfillmentTimestamps = orderData.fulfillmentTimestamps ?? {};
+  const stageKey = String(Math.min(currentStage, 4));
+  const timelineUpdatedAt = formatShortDate(
+    fulfillmentTimestamps[stageKey] ??
+      orderData.updatedAt ??
+      orderData.createdAt ??
+      undefined
+  );
+
+  const order: OrderDetails = {
+    id: orderData.orderCode || orderData.id,
+    createdAt: formatDate(orderData.createdAt ?? undefined),
+    status: statusLabel,
+    paymentStatus: paymentStatusLabel(orderData.paymentStatus, balance),
+    balance,
+    total,
+    documentName,
+    documentPages,
+    documentSize,
+    pickupOtp: orderData.pickupPin ?? "----",
+    shopName: orderData.shop?.name || "Print Shop",
+    shopAddress: orderData.shop?.address || "Address unavailable",
+    shopPhone: orderData.shop?.contactPhone || "",
+    shopRating: 5,
+  };
+
+  const documentDetails: OrderDocumentDetail[] = documents.map((doc) => ({
+    id: doc.id,
+    fileName: doc.fileName || "Document.pdf",
+    fileType: doc.fileType || "application/pdf",
+    fileSize: doc.fileSize ?? 0,
+    pageCount: doc.pageCount,
+    printCost: doc.printCost ?? 0,
+    specification: mapDocumentSpecification(
+      doc.settings,
+      orderData.fulfillmentMode
+    ),
+  }));
+
+  const queuePosition = currentStage < 5 ? 2 : 0;
+
+  async function handleCancel() {
+    if (cancelling) return;
+    setCancelling(true);
+    try {
+      await cancelOrderApi(orderId);
+      refreshOrder();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to cancel order.");
+    } finally {
+      setCancelling(false);
+    }
   }
 
   function handleCallOperator() {
-    window.location.href = `tel:${order.shopPhone}`;
+    if (order.shopPhone) {
+      window.location.href = `tel:${order.shopPhone}`;
+    }
   }
+async function handleReview(review: {
+  rating: number;
+  feedback: string;
+}) {
+  try {
+    const response = await fetch("/api/reviews", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        orderId,
+        rating: review.rating,
+        comment: review.feedback,
+      }),
+    });
 
-  function handleReview() {
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        result.message || "Unable to submit review."
+      );
+    }
+
     setReviewSubmitted(true);
+    
+  } catch (error) {
+    console.error("Review submission failed:", error);
+    throw error;
   }
+}
 
   return (
     <div className="flex flex-1 flex-col bg-[#FAF8FF] text-slate-800">
@@ -204,7 +363,7 @@ function OrderDetailsContent() {
           <div className="hidden sm:flex shrink-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={refreshOrder}
               className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#F2F3FF] px-3.5 py-2.5 text-sm font-medium text-[#131B2E] shadow-sm transition hover:bg-[#E2E7FF]"
             >
               <RefreshCw size={12} className="text-[#005AB6]" />
@@ -232,45 +391,43 @@ function OrderDetailsContent() {
 
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           <div className="min-w-0 space-y-4 lg:col-span-8">
+            <div className="block sm:hidden">
+              <PickupTokenCard
+                otp={order.pickupOtp}
+                orderId={order.id}
+                active={currentStage >= 4 && currentStage < 5 && !isInactive}
+              />
+            </div>
             <SpoolerTimeline
               currentStage={currentStage}
-              updatedAt={formatShortDate(sampleOrder?.submittedAt)}
+              updatedAt={timelineUpdatedAt}
               queuePosition={queuePosition}
             />
 
-            <DocumentInspection
-              fileName={order.documentName}
-              pages={order.documentPages}
-              fileSize={order.documentSize}
+            <OrderDocumentPanel
+              orderId={order.id}
+              documents={documentDetails}
             />
-
-            <PrintSpecification specification={specification} />
           </div>
 
           <aside className="min-w-0 space-y-4 lg:col-span-4">
-            <PickupTokenCard
-              otp={order.pickupOtp}
-              orderId={order.id}
-              active={currentStage >= 4 && currentStage < 5 && !cancelled}
-            />
+            <div className="hidden sm:block">
+              <PickupTokenCard
+                otp={order.pickupOtp}
+                orderId={order.id}
+                active={currentStage >= 4 && currentStage < 5 && !isInactive}
+              />
+            </div>
 
             <PaymentBreakdown
-              documentCost={
-                sampleOrder?.documentCost ??
-                (sampleOrder ? order.total : (draft.printingCost || 1.5))
-              }
+              documentCost={printingCost}
               preflightCost={0}
-              convenienceFee={0}
-              deliveryFee={
-                sampleOrder?.deliveryFee ?? (sampleOrder ? 0 : draft.deliveryFee)
-              }
-              wrapperFee={
-                sampleOrder?.wrapperFee ?? (sampleOrder ? 0 : draft.wrapperFee)
-              }
+              convenienceFee={platformFee}
+              deliveryFee={deliveryFee}
+              wrapperFee={wrapperFee}
               total={order.total}
               amountDue={order.balance}
               paymentStatus={order.paymentStatus}
-              onPay={handlePay}
             />
 
             <ReviewPanel
@@ -289,8 +446,8 @@ function OrderDetailsContent() {
               address={order.shopAddress}
               phone={order.shopPhone}
               rating={order.shopRating}
-              open={!cancelled}
-              hours="Monday – Sunday · 09:00 – 23:00"
+              open={!isInactive}
+              hours="Monday - Sunday 09:00 - 23:00"
               onCallOperator={handleCallOperator}
             />
           </aside>

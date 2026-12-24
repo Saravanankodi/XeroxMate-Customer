@@ -1,17 +1,83 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import {
-  Button,
-  Input,
-  Card,
-  Checkbox,
-} from "@/components/ui";
+  GoogleAuthProvider,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  type User,
+} from "firebase/auth";
+
+import { Button, Input, Card } from "@/components/ui";
+import { getFirebaseAuth } from "@/lib/firebase/client";
+import { getFirebaseAuthErrorMessage } from "@/lib/firebase/errors";
+import { createServerSession } from "@/lib/firebase/session-client";
+
+function getRedirectPath(value: string | null) {
+  if (value && value.startsWith("/") && !value.startsWith("//")) {
+    return value;
+  }
+
+  return "/";
+}
 
 export default function SignIn() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectTo = getRedirectPath(searchParams.get("next"));
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function completeSignIn(user: User) {
+    const idToken = await user.getIdToken();
+    await createServerSession(idToken);
+    router.replace(redirectTo);
+    router.refresh();
+  }
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setLoading(true);
+
+    try {
+      const credential = await signInWithEmailAndPassword(
+        getFirebaseAuth(),
+        email.trim(),
+        password
+      );
+
+      await completeSignIn(credential.user);
+    } catch (signInError) {
+      setError(getFirebaseAuthErrorMessage(signInError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function continueWithGoogle() {
+    setError("");
+    setLoading(true);
+
+    try {
+      const provider = new GoogleAuthProvider();
+      const credential = await signInWithPopup(
+        getFirebaseAuth(),
+        provider
+      );
+
+      await completeSignIn(credential.user);
+    } catch (signInError) {
+      setError(getFirebaseAuthErrorMessage(signInError));
+    } finally {
+      setLoading(false);
+    }
+  }
 
   return (
     <main className="flex w-full items-center justify-center p-4">
@@ -20,24 +86,19 @@ export default function SignIn() {
           Customer Sign In
         </h1>
 
-        <p className="mb-6 mt-2 text-sm font-sans text-muted ">
+        <p className="mb-6 mt-2 text-sm font-sans text-muted">
           Access orders, uploads and billing.
         </p>
 
-        <form
-          className="space-y-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            // Connect your authentication API here.
-          }}
-        >
+        <form className="space-y-5" onSubmit={submit}>
           <Input
-            label="Registered Email or Mobile Number"
+            label="Email Address"
             name="email"
+            type="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            placeholder="Enter email or mobile number"
-            autoComplete="username"
+            placeholder="you@example.com"
+            autoComplete="email"
             required
           />
 
@@ -52,22 +113,24 @@ export default function SignIn() {
             required
           />
 
-          <Checkbox
-            name="rememberMe"
-            label="Remember on this computer"
-            defaultChecked
-          />
+          {error && (
+            <p role="alert" className="rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-700">
+              {error}
+            </p>
+          )}
 
-          <Button type="submit" fullWidth>
-            Sign In to Customer Workspace
+          <Button type="submit" fullWidth loading={loading}>
+            {loading ? "Signing you in…" : "Sign In to Customer Workspace"}
           </Button>
 
           <Button
             type="button"
             variant="outline"
             fullWidth
+            disabled={loading}
+            onClick={continueWithGoogle}
           >
-            Continue with Google
+            {loading ? "Please wait…" : "Continue with Google"}
           </Button>
         </form>
 

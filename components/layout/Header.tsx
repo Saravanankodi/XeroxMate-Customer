@@ -3,7 +3,10 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Bell, LogOut } from "lucide-react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { useAuth } from "@/components/providers/AuthProvider";
 
 const navItems = [
   { label: "Home", href: "/" },
@@ -15,12 +18,27 @@ const navItems = [
 
 export function Header() {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, loading, signOut } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname.startsWith(href);
 
+  async function handleSignOut() {
+    setSigningOut(true);
+
+    try {
+      await signOut();
+      router.push("/");
+      router.refresh();
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
   return (
-    <header className="relative z-10 mx-auto flex w-full max-w-screen items-center justify-between gap-4 px-4 sm:py-3 lg:px-8 bg-white">
+    <header className="relative z-10 mx-auto flex w-full max-w-screen items-center justify-between gap-4 px-4 py-1 sm:py-3 lg:px-8 bg-white">
       <Link
         href="/"
         className="shrink-0"
@@ -69,15 +87,39 @@ export function Header() {
           <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-sky-500" />
         </button>
 
-        <button
-          type="button"
-          className="flex items-center gap-1.5 text-xs text-slate-700 hover:text-sky-600 sm:flex"
-        >
-          <LogOut className="w-5 h-5 sm:w-4 sm:h-4" />
-          <span className="hidden sm:block">
-            Sign out
-          </span>
-        </button>
+        {loading ? (
+          <span
+            aria-hidden="true"
+            className="h-9 w-24 animate-pulse rounded-lg bg-slate-100"
+          />
+        ) : user ? (
+          <button
+            type="button"
+            onClick={handleSignOut}
+            disabled={signingOut}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-60"
+          >
+            <LogOut className="h-4 w-4" />
+            <span className="hidden sm:block">
+              {signingOut ? "Signing out..." : "Sign out"}
+            </span>
+          </button>
+        ) : (
+          <div className="flex items-center gap-2">
+            <Link
+              href="/sign-in"
+              className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
+            >
+              Log in
+            </Link>
+            <Link
+              href="/sign-up"
+              className="inline-flex h-9 items-center justify-center rounded-lg bg-primary px-3 text-sm font-semibold text-white shadow-sm transition hover:brightness-110"
+            >
+              Sign up
+            </Link>
+          </div>
+        )}
       </div>
     </header>
   );

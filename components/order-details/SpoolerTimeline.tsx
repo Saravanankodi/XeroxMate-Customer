@@ -33,7 +33,7 @@ export default function SpoolerTimeline({
           <div className="flex items-center gap-2">
             <Activity size={16} className="shrink-0 text-[#2563EB]" />
             <h3 className="font-heading text-lg leading-5 font-bold tracking-[0.7px] text-[#0F172A] uppercase">
-              Live Order Timeline (6 Stages)
+              Track Your Order
             </h3>
           </div>
           <p className="text-xs leading-4 text-[#64748B]">
@@ -41,11 +41,11 @@ export default function SpoolerTimeline({
           </p>
         </div>
 
-        {queuePosition > 0 && (
+        {/* {queuePosition > 0 && (
           <span className="rounded border border-[#E2E8F0] bg-[#F1F5F9] px-2.5 py-1 text-xs leading-4 font-medium text-[#64748B]">
             Queue Position: #{queuePosition} in Line
           </span>
-        )}
+        )} */}
       </div>
 
       <div className="relative flex flex-col gap-4 sm:grid sm:grid-cols-6 sm:gap-4 sm:pt-1">

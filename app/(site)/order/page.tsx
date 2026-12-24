@@ -1,36 +1,41 @@
-
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  FileText,
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Eye,
+  FileText,
+  LoaderCircle,
   Minus,
   Plus,
+  Trash2,
 } from "lucide-react";
 
-
 import OrderStepper from "@/components/layout/OrderStepper";
-import DocumentUploadPanel from "@/components/order/DocumentUploadPanel";
-import { type PrintSettings, useOrderDraft } from "@/lib/order-draft";
-
-const initialSettings: PrintSettings = {
-  paper: "A4 Paper (Standard 75 GSM Laser)",
-  color: "Black & White (Monochrome Crisp)",
-  sides: "Front only (Single Sided)",
-  binding: "No binding (Loose Sheets)",
-  layout: "1 Page / Sheet (Standard 100%)",
-  finishing: "No extra service",
-  orientation: "Portrait (Standard Vertical)",
-  quantity: 1,
-  pageRange: "All",
-  instructions: "",
-};
+import DocumentUploadPanel, {
+  type PendingUploadItem,
+} from "@/components/order/DocumentUploadPanel";
+import {
+  DEFAULT_PRINT_SETTINGS,
+  addOrderDocument,
+  consumePendingUploadHandoff,
+  removeOrderDocument,
+  type PrintSettings,
+  type UploadedDocumentDraft,
+  updateDocumentAnalysis,
+  updateDocumentPageCount,
+  updateDocumentSettings,
+  useOrderDraft,
+} from "@/lib/order-draft";
+import {
+  LAYOUT_OPTIONS,
+  PAPER_OPTIONS,
+  formatPaperSize,
+} from "@/lib/printing-options";
 
 type SelectFieldProps = {
   label: string;
@@ -39,23 +44,17 @@ type SelectFieldProps = {
   onChange: (value: string) => void;
 };
 
-function SelectField({
-  label,
-  value,
-  options,
-  onChange,
-}: SelectFieldProps) {
+function SelectField({ label, value, options, onChange }: SelectFieldProps) {
   return (
     <label className="block min-w-0">
       <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">
         {label}
       </span>
-
       <span className="relative block">
         <select
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          className="h-8 sm:h-11 w-full appearance-none rounded-md border border-slate-300 bg-white px-2 sm:px-3 pr-5 sm:pr-9 text-xs sm:text-sm text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          className="h-7 sm:h-9 w-full appearance-none rounded-md border border-slate-300 bg-white px-2 pr-5 text-xs text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:px-3 sm:pr-9 sm:text-sm"
         >
           {options.map((option) => (
             <option key={option} value={option}>
@@ -63,7 +62,6 @@ function SelectField({
             </option>
           ))}
         </select>
-
         <ChevronDown
           size={15}
           className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-500"
@@ -73,364 +71,348 @@ function SelectField({
   );
 }
 
+function formatSize(bytes: number) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export default function SpecificationsPage() {
   const router = useRouter();
   const { draft, updateDraft } = useOrderDraft();
-
-  const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
-  const settings = draft.settings ?? initialSettings;
-  const loadedFileName = file?.name ?? draft.fileName;
+  const [pending, setPending] = useState<PendingUploadItem[]>([]);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const handoffFilesRef = useRef<File[] | null>(null);
+  if (handoffFilesRef.current === null) {
+    handoffFilesRef.current = consumePendingUploadHandoff();
+  }
+  const handoffFiles = handoffFilesRef.current;
+  const documents = draft.documents;
+  const activeDocument =
+    documents.find((doc) => doc.fileKey === activeKey) ?? documents[0] ?? null;
+  const settings = activeDocument?.settings ?? DEFAULT_PRINT_SETTINGS;
+  const totalSize = documents.reduce((sum, doc) => sum + doc.fileSize, 0);
+  const analysisInFlight = useRef<Set<string>>(new Set());
+
+  const documentKeys = documents.map((doc) => doc.fileKey).join("|");
+
+  useEffect(() => {
+    for (const doc of documents) {
+      if (doc.analysis || doc.analysisError) continue;
+      if (analysisInFlight.current.has(doc.fileKey)) continue;
+      analysisInFlight.current.add(doc.fileKey);
+
+      void (async () => {
+        try {
+          const response = await fetch("/api/printing/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              fileKey: doc.fileKey,
+              fileName: doc.fileName,
+              fileType: doc.fileType,
+              fileSize: doc.fileSize,
+            }),
+          });
+          const payload = (await response.json().catch(() => null)) as
+            | { analysis?: UploadedDocumentDraft["analysis"]; error?: string }
+            | null;
+
+          if (!response.ok || !payload?.analysis) {
+            updateDocumentAnalysis(
+              doc.fileKey,
+              null,
+              payload?.error ?? "Unable to verify the page count for this document."
+            );
+            return;
+          }
+          updateDocumentAnalysis(doc.fileKey, payload.analysis, null);
+        } catch {
+          updateDocumentAnalysis(
+            doc.fileKey,
+            null,
+            "Unable to verify the page count for this document."
+          );
+        } finally {
+          analysisInFlight.current.delete(doc.fileKey);
+        }
+      })();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentKeys]);
 
   function updateSetting<K extends keyof PrintSettings>(
+    fileKey: string,
+    current: PrintSettings,
     key: K,
-    value: PrintSettings[K],
+    value: PrintSettings[K]
   ) {
-    updateDraft({
-      settings: {
-        ...settings,
-        [key]: value,
-      },
-    });
+    updateDocumentSettings(fileKey, { ...current, [key]: value });
   }
 
-  function handleFileChange(nextFile: File | null) {
-    setFile(nextFile);
+  function handleDocumentAdded(document: UploadedDocumentDraft) {
     setError("");
-    updateDraft({
-      fileName: nextFile?.name,
-      fileSize: nextFile?.size,
-    });
+    addOrderDocument(document);
+    setActiveKey(document.fileKey);
+  }
+
+  function handleDocumentRemoved(fileKey: string) {
+    removeOrderDocument(fileKey);
+    if (activeKey === fileKey) setActiveKey(null);
   }
 
   function continueToStore() {
-    if (!loadedFileName) {
-      setError("Please upload a document before continuing.");
+    if (documents.length === 0) {
+      setError("Please upload and verify at least one document before continuing.");
       return;
     }
-
+    const missingSpec = documents.some((doc) => !doc.settings);
+    if (missingSpec) {
+      setError("Please configure print specifications for every document before continuing.");
+      return;
+    }
+    const missingPages = documents.some(
+      (doc) => !doc.pageCount || doc.pageCount < 1
+    );
+    if (missingPages) {
+      setError("Please set the page count for every document before continuing.");
+      return;
+    }
     setError("");
     updateDraft({ settings });
     router.push("/order/store");
   }
 
-  function previewDocument() {
-    if (!file) {
-      setError("Re-upload the document to preview it in this session.");
-      return;
-    }
-
-    const url = URL.createObjectURL(file);
-    const previewWindow = window.open(url, "_blank");
-
-    if (!previewWindow) {
-      URL.revokeObjectURL(url);
-      setError("Please allow pop-ups to preview your document.");
-      return;
-    }
-
-    // Release the temporary object URL after the preview has opened.
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  }
-
   return (
     <div className="flex flex-1 flex-col bg-[#f8f8fd] text-slate-800">
       <main className="mx-auto w-full max-w-screen flex-1 px-4 py-5 sm:px-6 lg:px-8">
-        {/* Page title and progress */}
-        <section className="sm:mb-6 mb-4 sm:flex flex-col justify-between gap-4 sm:border-b border-slate-200 sm:bg-white sm:px-5 sm:py-3 md:flex-row md:items-center">
+        <section className="mb-4 flex-col justify-between gap-4 sm:mb-6 sm:flex sm:border-b sm:border-slate-200 sm:bg-white sm:px-5 sm:py-3 md:flex-row md:items-center">
           <div className="mb-2 sm:mb-0">
-            <h1 className="sm:text-2xl text-lg font-bold sm:tracking-tight">
-              Configure Document Customization
+            <h1 className="text-2xl font-bold sm:tracking-tight">
+              <span className="hidden sm:inline">Configure</span> Document Customization
             </h1>
-
-            <p className="mt-1 hidden sm:block text-sm text-slate-500">
-              Fine-tune print paper stock, binding, duplex options, and
-              volume specifications.
+            <p className="mt-1 hidden text-sm text-slate-500 sm:block">
+              Fine-tune print paper stock, binding, duplex options, and volume specifications.
             </p>
           </div>
-
           <OrderStepper currentStep={2} />
         </section>
 
-        {/* Main two-column layout */}
         <div className="grid items-start sm:gap-6 lg:grid-cols-[0.82fr_1.18fr]">
-          {/* LEFT: Document upload and session file */}
           <section className="space-y-5">
             <DocumentUploadPanel
-              onFileChange={handleFileChange}
-              maxSizeMB={20}
+              documents={documents}
+              onDocumentAdded={handleDocumentAdded}
+              onDocumentRemoved={handleDocumentRemoved}
+              onPendingChange={setPending}
+              initialFiles={handoffFiles}
             />
 
-            {/* Loaded in session */}
-            <div className="hidden sm:block">
+            <div className="hidden sm:block max-w-150">
               <p className="text-sm font-semibold uppercase tracking-wide text-slate-400">
                 Loaded in Session
               </p>
-
-              <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-2 sm:p-3 shadow-sm mt-3">
-                <div className="shrink-0 rounded-lg bg-rose-50 p-2.5 text-rose-500">
-                  <FileText size={18} />
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-slate-800">
-                    {loadedFileName || "No document selected"}
-                  </p>
-
-                  <p className="mt-1 text-xs text-slate-400">
-                    {file
-                      ? `${(file.size / (1024 * 1024)).toFixed(2)} MB · Ready to configure`
-                      : draft.fileSize
-                        ? `${(draft.fileSize / (1024 * 1024)).toFixed(2)} MB · Saved in this session`
-                        : "Upload a file to start configuring"}
-                  </p>
-
-                </div>
-
-                {loadedFileName && (
-                  <div className="hidden sm:flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      title="Preview document"
-                      aria-label="Preview document"
-                      onClick={previewDocument}
-                      className="rounded-md p-1.5 text-slate-400 transition hover:bg-blue-50 hover:text-blue-600"
-                    >
-                      <Eye size={20} />
-                    </button>
-
-                    <CheckCircle2
-                      size={20}
-                      className="text-emerald-500"
-                    />
+              <div className="mt-3 space-y-2">
+                {documents.length === 0 && pending.length === 0 && (
+                  <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+                    <div className="shrink-0 rounded-lg bg-rose-50 p-2.5 text-rose-500">
+                      <FileText size={18} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-slate-800">No document selected</p>
+                      <p className="mt-1 text-xs text-slate-400">Upload a file to start configuring</p>
+                    </div>
                   </div>
                 )}
+
+                {pending.map((item) => (
+                  <div key={item.id} className="flex items-center gap-3 rounded-xl border border-sky-200 bg-white p-3 shadow-sm">
+                    <div className="shrink-0 rounded-lg bg-sky-50 p-2.5 text-sky-600">
+                      <LoaderCircle size={18} className={item.status === "verifying" ? "" : "animate-spin"} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-slate-800">{item.fileName}</p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {formatSize(item.fileSize)} •{" "}
+                        {item.status === "verifying" ? "Verifying..." : `Uploading ${item.progress}%`}
+                      </p>
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full bg-sky-500 transition-all"
+                          style={{ width: `${item.status === "verifying" ? 100 : item.progress}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+                {documents.map((doc) => {
+                  const isActive = activeDocument?.fileKey === doc.fileKey;
+                  const isConfigured = Boolean(doc.analysis);
+                  const hasError = Boolean(doc.analysisError);
+                  return (
+                    <div
+                      key={doc.fileKey}
+                      className={`flex w-full items-center gap-3 rounded-xl border bg-white p-3 text-left shadow-sm transition ${
+                        isActive
+                          ? "border-blue-400 ring-1 ring-blue-100"
+                          : "border-slate-200 hover:border-blue-200"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveKey(doc.fileKey)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <div className={`shrink-0 rounded-lg p-2.5 ${isActive ? "bg-blue-50 text-blue-600" : "bg-rose-50 text-rose-500"}`}>
+                          <FileText size={18} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-slate-800">{doc.fileName}</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {formatSize(doc.fileSize)} • {doc.pageCount ?? "—"} pages •{" "}
+                            {doc.settings?.quantity ?? 1} set(s)
+                          </p>
+                          {doc.analysisError && (
+                            <p className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-amber-600">
+                              <AlertTriangle size={10} />
+                              Page verification unavailable — using estimated pages
+                            </p>
+                          )}
+                        </div>
+                      </button>
+                      {isActive ? (
+                        <span className="shrink-0 rounded bg-blue-50 px-2 py-1 text-[10px] font-semibold text-blue-700">
+                          Configuring
+                        </span>
+                      ) : isConfigured ? (
+                        <CheckCircle2 size={20} className="shrink-0 text-emerald-500" />
+                      ) : hasError ? (
+                        <AlertTriangle size={18} className="shrink-0 text-amber-500" />
+                      ) : (
+                        <LoaderCircle size={16} className="shrink-0 animate-spin text-slate-400" />
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${doc.fileName}`}
+                        title="Remove document"
+                        onClick={() => handleDocumentRemoved(doc.fileKey)}
+                        className="shrink-0 rounded-md p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </section>
 
-          {/* RIGHT: Print configuration */}
-          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-            {/* Selected document header */}
-            <div className="mb-5 pb-1 flex items-center justify-between gap-3 border-b border-slate-100">
+          <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+            <div className="mb-5 flex items-center justify-between gap-3 border-b border-slate-100 pb-1">
               <div className="min-w-0">
-                <p className="truncate max-w-50 text-xs sm:text-sm font-medium text-slate-700">
-                  Applied to: {loadedFileName || "Select a document"}
-                </p>
-
-                <span className="mt-1 text-[9px] sm:text-xs flex items-center gap-2 text-slate-400">
-                  2 pages 
-                  <div className="w-1.5 h-1.5 rounded-full bg-[#CBD5E1] "/> 
-                  0.2 MB 
-                  <div className="w-1.5 h-1.5 rounded-full bg-[#CBD5E1] "/>
-                  <span className="w-fit h-auto text-primary text-[9px] sm:text-xs bg-[#E0F2FEB2] px-2 py-1 rounded-sm ">
-                    Auto-detected
+                <p className="text-xs font-medium text-slate-700 sm:text-sm">Print Specifications</p>
+                <span className="mt-1 flex items-center gap-2 text-[9px] text-slate-400 sm:text-xs">
+                  {documents.length} file(s)
+                  <div className="h-1.5 w-1.5 rounded-full bg-[#CBD5E1]" />
+                  {formatSize(totalSize)}
+                  <div className="h-1.5 w-1.5 rounded-full bg-[#CBD5E1]" />
+                  <span className="w-fit rounded-sm bg-[#E0F2FEB2] px-2 py-1 text-[9px] text-primary sm:text-xs">
+                    Per-file spec
                   </span>
                 </span>
               </div>
-
               <span className="shrink-0 rounded bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-700">
-                {loadedFileName ? "FILE SELECTED" : "NO FILE"}
+                {documents.length > 0 ? "EDITING" : "NO FILE"}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-2">
-              {/* Paper type */}
-              <SelectField
-                label="Paper Type"
-                value={settings.paper}
-                onChange={(value) => updateSetting("paper", value)}
-                options={[
-                  "A4 Paper",
-                  "A3 Paper",
-                  "A5 Paper",
-                ]}
-              />
+            {documents.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
+                <FileText size={22} className="mx-auto text-slate-400" />
+                <p className="mt-2 text-sm font-medium text-slate-600">No document ready to configure</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Upload a file above to set its print specifications.
+                </p>
+              </div>
+            ) : (
+              <div className="sm:max-h-[70vh] sm:overflow-y-auto overscroll-contain pr-1">
+                <div className="space-y-4">
+                  {documents.map((doc, index) => {
+                    const docSettings = doc.settings ?? DEFAULT_PRINT_SETTINGS;
+                    return (
+                      <div
+                        key={doc.fileKey}
+                        className="rounded-lg border border-slate-200 bg-white p-3"
+                      >
+                        <div className="mb-4 flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-slate-800 sm:text-sm" title={doc.fileName}>
+                              {index + 1}. {doc.fileName}
+                            </p>
+                            <p className="mt-1 text-[10px] text-slate-400">
+                              {doc.pageCount ?? "–"} pages • {formatSize(doc.fileSize)}
+                            </p>
+                          </div>
+                          <span className="shrink-0 rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {docSettings.quantity} set(s)
+                          </span>
+                        </div>
 
-              {/* Quantity */}
-              <div>
-                <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">
-                  Quantity (Sets)
-                </span>
-
-                <div className="flex h-8 sm:h-11 items-center overflow-hidden rounded-md border border-slate-300">
-                  <button
-                    type="button"
-                    aria-label="Decrease quantity"
-                    disabled={settings.quantity <= 1}
-                    onClick={() =>
-                      updateSetting(
-                        "quantity",
-                        Math.max(1, settings.quantity - 1),
-                      )
-                    }
-                    className="flex h-full items-center border-r border-slate-200 px-3 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <Minus size={12} />
-                  </button>
-
-                  <span className="flex-1 text-center text-xs sm:text-sm font-medium">
-                    {settings.quantity}
-                  </span>
-
-                  <button
-                    type="button"
-                    aria-label="Increase quantity"
-                    disabled={settings.quantity >= 999}
-                    onClick={() =>
-                      updateSetting(
-                        "quantity",
-                        Math.min(999, settings.quantity + 1),
-                      )
-                    }
-                    className="flex h-full items-center border-l border-slate-200 px-3 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <Plus size={12} />
-                  </button>
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+                          <SelectField label="Paper Type" value={docSettings.paper} onChange={(value) => updateSetting(doc.fileKey, docSettings, "paper", value)} options={[...PAPER_OPTIONS]} />
+                          <div>
+                            <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">Quantity (Sets)</span>
+                            <div className="flex h-8 items-center overflow-hidden rounded-md border border-slate-300 sm:h-11">
+                              <button type="button" aria-label="Decrease quantity" disabled={docSettings.quantity <= 1} onClick={() => updateSetting(doc.fileKey, docSettings, "quantity", Math.max(1, docSettings.quantity - 1))} className="flex h-full items-center border-r border-slate-200 px-3 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">
+                                <Minus size={12} />
+                              </button>
+                              <span className="flex-1 text-center text-xs font-medium sm:text-sm">{docSettings.quantity}</span>
+                              <button type="button" aria-label="Increase quantity" disabled={docSettings.quantity >= 999} onClick={() => updateSetting(doc.fileKey, docSettings, "quantity", Math.min(999, docSettings.quantity + 1))} className="flex h-full items-center border-l border-slate-200 px-3 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">
+                                <Plus size={12} />
+                              </button>
+                            </div>
+                          </div>
+                          <SelectField label="Colour Profile" value={docSettings.color} onChange={(value) => updateSetting(doc.fileKey, docSettings, "color", value)} options={["Black & White", "Colour"]} />
+                          <SelectField label="Print Sides" value={docSettings.sides} onChange={(value) => updateSetting(doc.fileKey, docSettings, "sides", value)} options={["Front only", "Front and back"]} />
+                          <SelectField label="Binding Type" value={docSettings.binding} onChange={(value) => updateSetting(doc.fileKey, docSettings, "binding", value)} options={["No binding", "Staple binding", "Spiral binding", "Comb binding"]} />
+                          <SelectField label="Page Layout (N-up)" value={docSettings.layout} onChange={(value) => updateSetting(doc.fileKey, docSettings, "layout", value)} options={[...LAYOUT_OPTIONS]} />
+                          <SelectField label="Lamination" value={docSettings.finishing} onChange={(value) => updateSetting(doc.fileKey, docSettings, "finishing", value)} options={["No extra service", "Document lamination", "Glossy cover"]} />
+                          <SelectField label="Orientation" value={docSettings.orientation} onChange={(value) => updateSetting(doc.fileKey, docSettings, "orientation", value)} options={["Portrait", "Landscape"]} />
+                          <label className="block min-w-0">
+                            <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">Page Range</span>
+                            <input value={docSettings.pageRange} onChange={(event) => updateSetting(doc.fileKey, docSettings, "pageRange", event.target.value)} placeholder="All or e.g. 1-5, 8" className="h-8 w-full rounded-md border border-slate-300 bg-white px-3 text-xs outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-11 sm:text-sm" />
+                          </label>
+                          <label className="block min-w-0">
+                            <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">Instructions</span>
+                            <input value={docSettings.instructions} onChange={(event) => updateSetting(doc.fileKey, docSettings, "instructions", event.target.value)} placeholder="e.g. staple at top-left" maxLength={300} className="h-8 w-full rounded-md border border-slate-300 bg-white px-3 text-xs outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-11 sm:text-sm" />
+                          </label>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-
-              {/* Colour profile */}
-              <SelectField
-                label="Colour Profile"
-                value={settings.color}
-                onChange={(value) => updateSetting("color", value)}
-                options={[
-                  "Black & White",
-                  "Colour",
-                ]}
-              />
-
-              {/* Print sides */}
-              <SelectField
-                label="Format / Print Sides"
-                value={settings.sides}
-                onChange={(value) => updateSetting("sides", value)}
-                options={[
-                  "Front only",
-                  "Front and back",
-                ]}
-              />
-
-              {/* Binding */}
-              <SelectField
-                label="Binding Type"
-                value={settings.binding}
-                onChange={(value) => updateSetting("binding", value)}
-                options={[
-                  "No binding",
-                  "Staple binding",
-                  "Spiral binding",
-                  "Comb binding",
-                ]}
-              />
-
-              {/* Page layout */}
-              <SelectField
-                label="Page Layout (N-up)"
-                value={settings.layout}
-                onChange={(value) => updateSetting("layout", value)}
-                options={[
-                  "1 Page / Sheet",
-                  "2 Pages / Sheet",
-                  "4 Pages / Sheet",
-                ]}
-              />
-
-              {/* Finishing */}
-              <SelectField
-                label="Lamination"
-                value={settings.finishing}
-                onChange={(value) => updateSetting("finishing", value)}
-                options={[
-                  "No extra service",
-                  "Document lamination",
-                  "Glossy cover",
-                ]}
-              />
-
-              {/* Orientation */}
-              <SelectField
-                label="Orientation"
-                value={settings.orientation}
-                onChange={(value) =>
-                  updateSetting("orientation", value)
-                }
-                options={[
-                  "Portrait",
-                  "Landscape",
-                ]}
-              />
-
-              {/* Page range */}
-              <label className="block min-w-0">
-                <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">
-                  Page Range
-                </span>
-
-                <input
-                  value={settings.pageRange}
-                  onChange={(event) =>
-                    updateSetting("pageRange", event.target.value)
-                  }
-                  placeholder="All or e.g. 1-5, 8"
-                  className="h-8 sm:h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-xs sm:text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                />
-              </label>
-
-              {/* Operator instructions */}
-              <label className="block min-w-0">
-                <span className="mb-1.5 block text-xs sm:text-sm font-bold uppercase tracking-wide text-slate-500">
-                  Instructions
-                </span>
-
-                <input
-                  value={settings.instructions}
-                  onChange={(event) =>
-                    updateSetting("instructions", event.target.value)
-                  }
-                  placeholder="e.g. staple at top-left"
-                  maxLength={300}
-                  className="h-8 sm:h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-xs sm:text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                />
-              </label>
-            </div>
+            )}
           </section>
         </div>
 
-        {/* Bottom action bar */}
-        <section className="sm:sticky bottom-0 z-20 mt-2 sm:mt-6 flex flex-col justify-between gap-3 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-5px_20px_rgba(15,23,42,0.04)] backdrop-blur sm:flex-row sm:items-center">
+        <section className="bottom-0 z-20 mt-2 flex flex-col justify-between gap-3 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-5px_20px_rgba(15,23,42,0.04)] backdrop-blur sm:sticky sm:mt-6 sm:flex-row sm:items-center">
           <div>
             <p className="text-sm font-semibold text-slate-800">
-              {loadedFileName ? "1 Document Configured" : "No document uploaded"}
+              {documents.length > 0 ? `${documents.length} Document(s) Verified` : "No document uploaded"}
             </p>
-
             <p className="mt-1 text-xs text-slate-500">
-              {settings.quantity} set(s) · {settings.sides} · Laser finish
+              {settings.quantity} set(s) • {settings.sides} • Laser finish
             </p>
-
-            {error && (
-              <p role="alert" className="mt-1 text-xs font-semibold text-rose-600">
-                {error}
-              </p>
-            )}
+            {error && <p role="alert" className="mt-1 text-xs font-semibold text-rose-600">{error}</p>}
           </div>
-
-          <div className="flex max-sm:justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => router.back()}
-              className="inline-flex h-9 sm:h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
-            >
+          <div className="flex gap-2 max-sm:justify-between">
+            <button type="button" onClick={() => router.back()} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 sm:h-11">
               <ChevronLeft size={16} />
               Back
             </button>
-
-            <button
-              type="button"
-              onClick={continueToStore}
-              className="inline-flex h-9 sm:h-11 items-center justify-center gap-2 rounded-lg bg-linear-to-r from-sky-700 to-blue-600 px-4 text-sm font-semibold text-white shadow-sm transition hover:brightness-110"
-            >
+            <button type="button" onClick={continueToStore} className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-linear-to-r from-sky-700 to-blue-600 px-4 text-sm font-semibold text-white shadow-sm transition hover:brightness-110 sm:h-11">
               Continue
               <ChevronRight size={14} />
             </button>

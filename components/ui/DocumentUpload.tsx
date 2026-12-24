@@ -2,9 +2,12 @@
 "use client";
 
 import { useRef, useState, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "./Button";
 import { Upload } from "../icons";
 import { FolderSearch } from "lucide-react";
+import { useAuth } from "@/components/providers/AuthProvider";
+import { setPendingUploadHandoff } from "@/lib/order-draft";
 
 interface DocumentUploadProps {
   onFilesSelected?: (files: File[]) => void;
@@ -15,30 +18,39 @@ export default function DocumentUpload({
   onFilesSelected,
   multiple = true,
 }: DocumentUploadProps) {
+  const router = useRouter();
+  const { user, loading } = useAuth();
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
 
-  const accept =
-    ".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp";
+  const accept = ".pdf,.jpg,.jpeg,.png,.webp";
 
   const handleFiles = useCallback(
     (fileList: FileList | null) => {
       if (!fileList) return;
 
       const selectedFiles = Array.from(fileList);
+      if (selectedFiles.length === 0) return;
+
+      if (!loading && !user) {
+        router.push("/sign-in?next=%2Forder");
+        return;
+      }
 
       setFiles((previous) =>
         multiple ? [...previous, ...selectedFiles] : selectedFiles
       );
 
       onFilesSelected?.(selectedFiles);
+      setPendingUploadHandoff(selectedFiles);
+      router.push("/order");
     },
-    [multiple, onFilesSelected]
+    [loading, multiple, onFilesSelected, router, user]
   );
 
   return (
-    <section className="w-full max-h-screen max-w-140 rounded-2xl border border-slate-200 bg-white p-3 text-slate-900 shadow-lg shadow-slate-200/50 sm:p-5 md:rounded-3xl">
+    <section className="w-full max-h-screen m-auto max-w-140 rounded-2xl border border-slate-200 bg-white p-3 text-slate-900 shadow-lg shadow-slate-200/50 sm:p-5 md:rounded-3xl">
       <input
         ref={inputRef}
         type="file"
@@ -91,7 +103,7 @@ export default function DocumentUpload({
         </p>
 
         <div className="mt-2 sm:mt-4 rounded-full border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600 sm:px-7 sm:text-sm">
-          PDF, Word, PowerPoint, Excel, text and image files
+          PDF, JPG, PNG and WebP files
         </div>
 
         <Button

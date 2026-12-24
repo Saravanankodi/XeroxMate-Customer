@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -11,57 +10,9 @@ import {
   Trash2,
 } from "lucide-react";
 
-export type SavedAddress = {
-  id: string;
-  label: string;
-  name: string;
-  phone: string;
-  building: string;
-  street: string;
-  area: string;
-  city: string;
-  pin: string;
-  isDefault: boolean;
-};
+import type { CustomerAddress } from "@/types/customer";
 
-const initialAddresses: SavedAddress[] = [
-  {
-    id: "1",
-    label: "Home",
-    name: "Saravanan K.",
-    phone: "90925 79460",
-    building: "14/B, Bismi Nagar, Near Cauvery River Road",
-    street: "Babarajapuram",
-    area: "Kumbakonam",
-    city: "Kumbakonam",
-    pin: "612001",
-    isDefault: true,
-  },
-  {
-    id: "2",
-    label: "College",
-    name: "Kings College of Engineering",
-    phone: "90925 79460",
-    building: "Main Engineering Block, 2nd Floor",
-    street: "Staff / Lab Dispatch Rack, Campus Gate 2",
-    area: "Punalkulam",
-    city: "Pudukkottai",
-    pin: "622303",
-    isDefault: false,
-  },
-  {
-    id: "3",
-    label: "Hostel",
-    name: "Saravanan K. (Room 304)",
-    phone: "94431 82910",
-    building: "Kaveri Men's Hostel, West Wing 3rd Floor",
-    street: "University Residential Zone",
-    area: "Kumbakonam",
-    city: "Kumbakonam",
-    pin: "612001",
-    isDefault: false,
-  },
-];
+export type SavedAddress = CustomerAddress;
 
 type Props = {
   addresses: SavedAddress[];
@@ -218,7 +169,7 @@ export default function SavedAddresses({
               </h3>
 
               <p className="mt-1 text-xs text-slate-500">
-                +91 {address.phone}
+                +91 {address.contactNumber}
               </p>
 
               <p className="mt-2 text-xs leading-5 text-slate-600">
@@ -253,5 +204,3 @@ export default function SavedAddresses({
     </section>
   );
 }
-
-export { initialAddresses };

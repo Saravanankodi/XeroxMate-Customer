@@ -1,56 +1,87 @@
-
 "use client";
 
-import { useMemo, useState } from "react";
-import { Lock, Ticket } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import PageHeading from "@/components/my-orders/PageHeading";
-import { OrderTab, PrintOrder, sampleOrders } from "@/types/order";
+import { OrderTab, PrintOrder } from "@/types/order";
 import OrderToolbar from "@/components/my-orders/OrderToolbar";
 import OrderCard from "@/components/my-orders/OrderCard";
-import { usePlacedOrders } from "@/lib/placed-orders";
 import {
-  markOrderCancelled,
-  useCancelledOrderIds,
-} from "@/lib/cancelled-orders";
-
+  OrdersApiError,
+  cancelOrderApi,
+  fetchAllMyOrders,
+  mapApiOrderToPrintOrder,
+} from "@/lib/orders-api";
 
 function isActive(order: PrintOrder) {
-  return !["completed", "cancelled"].includes(order.status);
+  return !["completed", "cancelled", "rejected"].includes(order.status);
 }
 
 function isCancelable(order: PrintOrder) {
-  return ["awaiting_acceptance", "processing"].includes(order.status);
+  // Must match the server's CUSTOMER_CANCELLABLE_ORDER_STATUSES.
+  return ["pending_payment", "awaiting_acceptance", "payment_failed"].includes(
+    order.status
+  );
 }
 
 export default function MyOrdersPage() {
-  const placedOrders = usePlacedOrders();
-  const cancelledIds = useCancelledOrderIds();
+  const [orders, setOrders] = useState<PrintOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [activeTab, setActiveTab] = useState<OrderTab>("active");
   const [search, setSearch] = useState("");
   const [dateRange, setDateRange] = useState("30");
   const [sortOrder, setSortOrder] = useState("newest");
+  const inFlightRef = useRef(false);
 
-  const orders = useMemo(() => {
-    const base = [...placedOrders, ...sampleOrders];
+  useEffect(() => {
+    let cancelled = false;
+    let controller: AbortController | null = null;
 
-    return base.map((order) =>
-      cancelledIds.includes(order.id)
-        ? {
-            ...order,
-            status: "cancelled" as const,
-            pickupPin: undefined,
-            pickupToken: undefined,
-          }
-        : order,
-    );
-  }, [placedOrders, cancelledIds]);
+    async function loadOrders() {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      controller = new AbortController();
+
+      try {
+        const apiOrders = await fetchAllMyOrders({ signal: controller.signal });
+        if (!cancelled) {
+          setOrders(apiOrders.map(mapApiOrderToPrintOrder));
+          setError(null);
+        }
+      } catch (err) {
+        if (cancelled || (err instanceof Error && err.name === "AbortError")) return;
+        if (err instanceof OrdersApiError && err.status === 401) {
+          setError("Please sign in to view your orders.");
+        } else {
+          setError(err instanceof Error ? err.message : "Unable to load orders.");
+        }
+      } finally {
+        inFlightRef.current = false;
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    void loadOrders();
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void loadOrders();
+    }, 5000);
+
+    return () => {
+      cancelled = true;
+      controller?.abort();
+      clearInterval(interval);
+    };
+  }, [refreshKey]);
 
   const counts: Record<OrderTab, number> = {
     active: orders.filter(isActive).length,
     completed: orders.filter((o) => o.status === "completed").length,
     all: orders.length,
     cancelled: orders.filter((o) => o.status === "cancelled").length,
+    rejected: orders.filter((o) => o.status === "rejected").length,
   };
 
   const filteredOrders = useMemo(() => {
@@ -70,10 +101,12 @@ export default function MyOrdersPage() {
         activeTab === "all" ||
         (activeTab === "active" && isActive(order)) ||
         (activeTab === "completed" && order.status === "completed") ||
-        (activeTab === "cancelled" && order.status === "cancelled");
+        (activeTab === "cancelled" && order.status === "cancelled") ||
+        (activeTab === "rejected" && order.status === "rejected");
 
       const matchesSearch = [
         order.id,
+        order.orderCode ?? "",
         order.shopName,
         order.location,
       ].some((value) => value.toLowerCase().includes(query));
@@ -97,30 +130,23 @@ export default function MyOrdersPage() {
       const aDate = Date.parse(a.submittedAt);
       const bDate = Date.parse(b.submittedAt);
 
-      return sortOrder === "oldest"
-        ? aDate - bDate
-        : bDate - aDate;
+      return sortOrder === "oldest" ? aDate - bDate : bDate - aDate;
     });
   }, [orders, activeTab, search, dateRange, sortOrder]);
 
   function refreshOrders() {
-    window.location.reload();
+    setLoading(true);
+    setRefreshKey((key) => key + 1);
   }
 
-  function cancelOrder(id: string) {
-    markOrderCancelled(id);
+  async function cancelOrder(id: string) {
+    try {
+      await cancelOrderApi(id);
+      setRefreshKey((key) => key + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to cancel order.");
+    }
   }
-
-  const featuredOrder =
-    orders.find((order) =>
-      activeTab === "active"
-        ? isActive(order)
-        : activeTab === "completed"
-          ? order.status === "completed"
-          : activeTab === "cancelled"
-            ? order.status === "cancelled"
-            : true,
-    ) ?? null;
 
   const activeJobsHeading =
     activeTab === "active"
@@ -129,7 +155,9 @@ export default function MyOrdersPage() {
         ? "Completed Print Jobs"
         : activeTab === "cancelled"
           ? "Cancelled Print Orders"
-          : "All Print Orders";
+          : activeTab === "rejected"
+            ? "Rejected Print Orders"
+            : "All Print Orders";
 
   return (
     <div className="flex flex-1 flex-col bg-[#FAF8FF]">
@@ -148,6 +176,12 @@ export default function MyOrdersPage() {
           onSortChange={setSortOrder}
         />
 
+        {error && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+
         <section className="grid grid-cols-1 items-start gap-5">
           <div className="min-w-0">
             <div className="mb-4 hidden sm:flex items-center justify-between gap-4 px-3">
@@ -164,99 +198,29 @@ export default function MyOrdersPage() {
             </div>
 
             <div className="space-y-2 sm:space-y-4 w-full grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-x-5 gap-y-2">
-                {filteredOrders.length ? (
-                    filteredOrders.map((order) => (
-                    <OrderCard
-                      key={order.id}
-                      order={order}
-                      canCancel={isCancelable(order)}
-                      onCancel={cancelOrder}
-                    />
-                    ))
-                ) : (
-                    <div className="rounded-2xl bg-white p-10 text-center shadow-sm">
-                      <p className="font-semibold text-slate-800">
-                          No orders found
-                      </p>
-                      <p className="mt-1 text-sm text-slate-500">
-                          Try another status or search term.
-                      </p>
-                    </div>
-                )}
-            </div>
-          </div>
-
-          {/* <aside className="lg:col-span-4">
-            <div className="flex flex-col gap-4 rounded-2xl bg-white p-6 shadow-[0px_4px_6px_-1px_rgba(0,0,0,0.1),0px_2px_4px_-2px_rgba(0,0,0,0.1)]">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2">
-                  <Ticket size={18.33} className="shrink-0 text-[#005AB6]" />
-                  <h2 className="font-heading text-base leading-5.5 font-bold text-[#00236F]">
-                    PickUp Express Pass
-                  </h2>
+              {loading ? (
+                <div className="rounded-2xl bg-white p-10 text-center shadow-sm">
+                  <p className="font-semibold text-slate-800">Loading orders...</p>
                 </div>
-
-                <span className="rounded-full bg-[#D7E3FF] px-2 py-0.5 text-xs leading-3.5 font-semibold text-[#001B3F]">
-                  Active
-                </span>
-              </div>
-
-              <p className="text-xs leading-5 text-[#444651]">
-                {featuredOrder
-                  ? `Flash this pass at ${featuredOrder.shopName} to bypass queues and claim spool without repeating file names.`
-                  : "Upload a document to generate your pickup pass."}
-              </p>
-
-              <div className="flex flex-col items-center gap-2 rounded-xl bg-[#F2F3FF] p-4 text-center">
-                <p className="text-xs leading-3.5 font-semibold tracking-[0.55px] text-[#444651] uppercase">
-                  One-Time Pickup PIN
-                </p>
-
-                <div className="flex items-center gap-2 rounded-lg bg-white px-6 py-2 shadow-[inset_0px_2px_4px_rgba(0,0,0,0.05)]">
-                  {(featuredOrder?.pickupPin ?? "----").split("").map((digit, index) => (
-                    <span
-                      key={`${digit}-${index}`}
-                      className="font-heading text-4xl leading-11 font-bold tracking-[3.6px] text-[#00236F]"
-                    >
-                      {digit}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="mt-1 flex items-center gap-0.75 opacity-[0.85]">
-                  {[4, 8, 2, 6, 4, 12, 2, 4, 8, 2, 6, 8, 4, 12, 4].map(
-                    (width, index) => (
-                      <span
-                        key={index}
-                        style={{ width }}
-                        className="h-8 bg-[#00236F]"
-                      />
-                    ),
-                  )}
-                </div>
-
-                <p className="text-sm leading-4 text-[#444651]">
-                  TOKEN: {featuredOrder?.pickupToken ?? "N/A"}
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-1">
-                  <Lock size={10.67} className="shrink-0 text-[#00312C]" />
-                  <p className="text-xs leading-4 text-[#444651]">
-                    Shopkeeper verified only
+              ) : filteredOrders.length ? (
+                filteredOrders.map((order) => (
+                  <OrderCard
+                    key={order.id}
+                    order={order}
+                    canCancel={isCancelable(order)}
+                    onCancel={cancelOrder}
+                  />
+                ))
+              ) : (
+                <div className="rounded-2xl bg-white p-10 text-center shadow-sm">
+                  <p className="font-semibold text-slate-800">No orders found</p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Try another status or search term.
                   </p>
                 </div>
-
-                <button
-                  type="button"
-                  className="inline-flex items-center text-xs leading-4 font-semibold text-[#005AB6] transition hover:underline"
-                >
-                  Save to Apple Wallet
-                </button>
-              </div>
+              )}
             </div>
-          </aside> */}
+          </div>
         </section>
       </main>
     </div>

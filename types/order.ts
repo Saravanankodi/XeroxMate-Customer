@@ -1,22 +1,30 @@
 
-import type { FulfillmentMode } from "@/data/store-types";
+import type { FulfillmentMode } from "@/types/shop";
 import type { PrintSettings } from "@/lib/order-draft";
 
 export type OrderStatus =
+  | "pending_payment"
   | "awaiting_acceptance"
+  | "accepted"
   | "processing"
   | "ready_for_pickup"
+  | "out_for_delivery"
   | "completed"
-  | "cancelled";
+  | "cancelled"
+  | "rejected"
+  | "payment_failed";
 
 export type OrderTab =
   | "active"
   | "completed"
   | "all"
-  | "cancelled";
+  | "cancelled"
+  | "rejected";
 
 export interface PrintOrder {
   id: string;
+  /** Human-friendly order code (e.g. XM-20261210-AB12CD) for display. */
+  orderCode?: string;
   status: OrderStatus;
   submittedAt: string;
   shopName: string;

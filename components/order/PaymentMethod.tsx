@@ -13,6 +13,9 @@ export type PaymentType = "payFull" | "payAdvance" | "payAtShop" | "CashOnDelive
 type PaymentMethodProps = {
   value: PaymentType;
   onChange: (value: PaymentType) => void;
+  disabled?: boolean;
+  /** Pay-at-shop needs pickup; cash-on-delivery needs delivery. */
+  fulfillment?: "pickup" | "delivery";
 };
 
 const methods: {
@@ -50,6 +53,8 @@ const methods: {
 export default function PaymentMethod({
   value,
   onChange,
+  disabled = false,
+  fulfillment = "pickup",
 }: PaymentMethodProps) {
   return (
     <section className="rounded-xl bg-white p-3 sm:p-6 shadow-[0px_1px_2px_rgba(0,0,0,0.05)]">
@@ -68,18 +73,25 @@ export default function PaymentMethod({
         {methods.map((method) => {
           const Icon = method.icon;
           const selected = value === method.id;
+          const unsupported =
+            (fulfillment === "delivery" && method.id === "payAtShop") ||
+            (fulfillment === "pickup" && method.id === "CashOnDelivery");
+          const isDisabled = disabled || unsupported;
 
           return (
             <button
               type="button"
               key={method.id}
-              onClick={() => onChange(method.id)}
+              onClick={() => {
+                if (!isDisabled) onChange(method.id);
+              }}
+              disabled={isDisabled}
               aria-pressed={selected}
               className={`flex w-full items-center gap-1.5 sm:gap-3 rounded-md sm:rounded-xl sm:p-4 px-2.5 py-3 text-left shadow-sm transition ${
                 selected
                   ? "bg-[#F2F3FF]"
                   : "bg-white hover:bg-[#FAF8FF]"
-              }`}
+              } ${isDisabled ? "cursor-not-allowed line-through opacity-70" : ""}`}
             >
               <span
                 className={`hidden sm:flex size-8 shrink-0 items-center justify-center rounded-full transition ${
