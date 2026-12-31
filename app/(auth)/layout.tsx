@@ -1,7 +1,10 @@
+import Image from "next/image";
+import Link from "next/link";
+import { Zap } from "lucide-react";
+
 import { LockFill, TagFill } from "@/components/icons";
 import { Label } from "@/components/ui";
 import ServiceCard from "@/components/ui/ServiceCard";
-import { Zap } from "lucide-react";
 
 const services = [
   {
@@ -53,6 +56,16 @@ export default function AuthLayout({
                 </aside>
             </div>
             <main className="w-full sm:w-2/5">
+              <Link href="/" className="mb-6 flex justify-center lg:hidden">
+                <Image
+                  src="/images/xeroxmate-logo.png"
+                  alt="XeroxMate"
+                  width={180}
+                  height={48}
+                  className="h-10 w-auto"
+                  priority
+                />
+              </Link>
               {children}
             </main>
         </section>

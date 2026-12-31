@@ -1,4 +1,4 @@
-﻿import "server-only";
+import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
 
 import { getAdminDb } from "@/server/firebase/admin";
-import { getOrderByIdForCustomer } from "@/server/order/order-repository";
+import { getOrderById, getOrderByIdForCustomer } from "@/server/order/order-repository";
 import {
   type OrderApi,
   type PaymentStatus,
@@ -29,6 +29,7 @@ import {
   getPaymentRef,
 } from "@/server/payment/payment-repository";
 import { reconcileOrderPayment } from "@/server/payment/payment-reconcile";
+import { notifyOrderPlaced, notifyPaymentFailed, notifyPaymentReceived, notifyPaymentRefunded } from "@/server/notification/order-notifications";
 import {
   createRazorpayOrder,
   fetchRazorpayOrder,
@@ -264,6 +265,13 @@ export async function verifyPaymentAndCreateOrder(params: {
     throw new PaymentServiceError("ORDER_CREATE_FAILED", "Payment verified but order could not be loaded.", 500);
   }
 
+  try {
+    await notifyOrderPlaced(createdOrder);
+    await notifyPaymentReceived(createdOrder, capturedAmount);
+  } catch (error) {
+    console.error("Failed to create order notifications", error);
+  }
+
   return { payment: createdPayment, order: createdOrder };
 }
 
@@ -458,8 +466,15 @@ export async function verifyPaymentAndUpdateOrder(params: {
 
   await reconcileOrderPayment(order.id, payment.id);
   const refreshedOrder = await getOrderByIdForCustomer(order.id, params.uid);
+  const finalOrder = refreshedOrder ?? order;
 
-  return { payment: updatedPayment, order: refreshedOrder ?? order };
+  try {
+    await notifyPaymentReceived(finalOrder, capturedAmount);
+  } catch (error) {
+    console.error("Failed to create payment-received notification", error);
+  }
+
+  return { payment: updatedPayment, order: finalOrder };
 }
 
 export async function processWebhookEvent(params: {
@@ -571,6 +586,14 @@ async function handleWebhookEventType(params: {
       });
 
       await reconcileOrderPayment(payment.orderId, payment.id);
+      const capturedOrder = await getOrderById(payment.orderId);
+      if (capturedOrder) {
+        try {
+          await notifyPaymentReceived(capturedOrder, capturedAmount);
+        } catch (error) {
+          console.error("Failed to create payment-received notification", error);
+        }
+      }
       break;
     }
 
@@ -584,6 +607,14 @@ async function handleWebhookEventType(params: {
         method: paymentEntity?.method as string | null,
       });
       await updateOrderPaymentStatus(payment.orderId, "failed");
+      const failedOrder = await getOrderById(payment.orderId);
+      if (failedOrder) {
+        try {
+          await notifyPaymentFailed(failedOrder);
+        } catch (error) {
+          console.error("Failed to create payment-failed notification", error);
+        }
+      }
       break;
     }
 
@@ -607,6 +638,14 @@ async function handleWebhookEventType(params: {
         failureReason: null,
       });
       await updateOrderPaymentStatus(payment.orderId, "refunded");
+      const refundedOrder = await getOrderById(payment.orderId);
+      if (refundedOrder) {
+        try {
+          await notifyPaymentRefunded(refundedOrder);
+        } catch (error) {
+          console.error("Failed to create payment-refunded notification", error);
+        }
+      }
       break;
     }
 

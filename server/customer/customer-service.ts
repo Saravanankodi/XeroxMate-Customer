@@ -85,8 +85,12 @@ function toNotification(
 ): CustomerNotification {
   return {
     id,
+    type: asString(data.type) || undefined,
     title: asString(data.title),
     message: asString(data.message),
+    orderId: typeof data.orderId === "string" ? data.orderId : null,
+    orderCode: typeof data.orderCode === "string" ? data.orderCode : null,
+    deepLink: typeof data.deepLink === "string" ? data.deepLink : null,
     read: asBoolean(data.read),
     createdAt: asIsoDate(data.createdAt),
   };

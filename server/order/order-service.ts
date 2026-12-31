@@ -1,8 +1,9 @@
-﻿import "server-only";
+import "server-only";
 
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 
 import { getCustomer } from "@/server/customer/customer-service";
+import { notifyOrderCancelled, notifyOrderPlaced } from "@/server/notification/order-notifications";
 import {
   cancelOrderForCustomer,
   createOrderWithDocuments,
@@ -481,7 +482,14 @@ export async function createOrderForCustomer(params: {
   const result = await createOrderWithDocuments({ orderId, order, documents });
 
   const created = await getOrderByIdForCustomer(result.orderId, uid);
-  if (created) return { order: created };
+  if (created) {
+    try {
+      await notifyOrderPlaced(created);
+    } catch (error) {
+      console.error("Failed to create order-placed notification", error);
+    }
+    return { order: created };
+  }
 
   throw new OrderServiceError("ORDER_CREATE_FAILED", "Order was created but could not be loaded.", 500);
 }
@@ -536,6 +544,11 @@ export async function cancelMyOrder(params: {
     const cancelled = await cancelOrderForCustomer({ orderId: params.orderId, customerId: params.uid });
     if (!cancelled) {
       throw new OrderServiceError("ORDER_NOT_FOUND", "Order not found.", 404);
+    }
+    try {
+      await notifyOrderCancelled(cancelled);
+    } catch (error) {
+      console.error("Failed to create order-cancelled notification", error);
     }
     return cancelled;
   } catch (error) {

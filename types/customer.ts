@@ -32,8 +32,12 @@ export type CustomerAddressInput = Omit<
 
 export type CustomerNotification = {
   id: string;
+  type?: string;
   title: string;
   message: string;
+  orderId?: string | null;
+  orderCode?: string | null;
+  deepLink?: string | null;
   read: boolean;
   createdAt: string | null;
 };

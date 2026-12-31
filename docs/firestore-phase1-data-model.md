@@ -57,8 +57,12 @@ Purpose: in-app notifications.
 
 | Field | Type | Notes |
 |---|---|---|
+| `type` | string | Notification kind (`order_placed`, `order_cancelled`, `payment_received`, `payment_failed`, `payment_refunded`, `general`). |
 | `title` | string | Short title. |
 | `message` | string | Message body. |
+| `orderId` | string \| null | Related order id when applicable. |
+| `orderCode` | string \| null | Human-friendly order code for display. |
+| `deepLink` | string \| null | In-app route to open when tapped. |
 | `read` | boolean | Client may toggle to true via rule-constrained update. |
 | `createdAt` | Timestamp | Server-set. |
 

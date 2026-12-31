@@ -1,5 +1,6 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import { getAuth, type Auth } from "firebase/auth";
+import { getFirestore, type Firestore } from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -11,6 +12,7 @@ const firebaseConfig = {
 };
 
 let authInstance: Auth | null = null;
+let firestoreInstance: Firestore | null = null;
 
 function getFirebaseApp(): FirebaseApp {
   if (getApps().length > 0) {
@@ -38,4 +40,14 @@ export function getFirebaseAuth(): Auth {
   authInstance = getAuth(getFirebaseApp());
 
   return authInstance;
+}
+
+export function getFirebaseFirestore(): Firestore {
+  if (firestoreInstance) {
+    return firestoreInstance;
+  }
+
+  firestoreInstance = getFirestore(getFirebaseApp());
+
+  return firestoreInstance;
 }

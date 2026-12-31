@@ -1,4 +1,4 @@
-﻿import "server-only";
+import "server-only";
 
 import { FieldValue, Timestamp, type DocumentData, type QueryDocumentSnapshot } from "firebase-admin/firestore";
 
@@ -248,6 +248,12 @@ export async function getOrderByIdForCustomer(orderId: string, customerId: strin
   return toOrderApi(snapshot.id, data);
 }
 
+export async function getOrderById(orderId: string) {
+  const snapshot = await getOrderRef(orderId).get();
+  if (!snapshot.exists) return null;
+  return toOrderApi(snapshot.id, (snapshot.data() ?? {}) as OrderDocData);
+}
+
 export async function listOrderDocuments(orderId: string): Promise<OrderDocumentApi[]> {
   const snapshot = await getOrderDocumentsCollection(orderId).orderBy("createdAt", "asc").get();
   return snapshot.docs.map((doc) => toOrderDocumentApi(doc.id, doc.data() as OrderDocData));
@@ -369,3 +375,4 @@ export async function cancelOrderForCustomer(params: {
 export function serverTimestamp() {
   return FieldValue.serverTimestamp();
 }
+
