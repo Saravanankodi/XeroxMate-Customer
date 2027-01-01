@@ -26,13 +26,13 @@ export default function StoreCard({
   onSelect,
 }: StoreCardProps) {
   function selectShop() {
-    if (shop.open) onSelect(shop);
+    onSelect(shop);
   }
 
   return (
     <div
       role="button"
-      tabIndex={shop.open ? 0 : -1}
+      tabIndex={0}
       onClick={selectShop}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -41,12 +41,13 @@ export default function StoreCard({
         }
       }}
       aria-pressed={selected}
-      aria-disabled={!shop.open}
       className={`w-full overflow-hidden rounded-xl border text-left transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-200 ${
         selected
           ? "border-primary ring-1 ring-blue-200"
-          : "border-secondary bg-white hover:border-blue-200 hover:shadow-sm"
-      } ${shop.open ? "cursor-pointer" : "cursor-not-allowed opacity-75"}`}
+          : shop.open
+            ? "border-secondary bg-white hover:border-blue-200 hover:shadow-sm"
+            : "border-slate-200 bg-slate-50 hover:border-slate-300 hover:shadow-sm"
+      } cursor-pointer`}
     >
       <div className="py-2 px-4 sm:p-4">
         <div className="mb-2 hidden sm:flex flex-wrap items-center gap-2">
@@ -143,7 +144,7 @@ export default function StoreCard({
       {!shop.open && (
         <div className="hidden sm:flex items-center gap-1 px-4 py-2 text-xs text-slate-500">
           <Clock3 size={12} />
-          Currently closed — choose an open shop to continue.
+          Currently closed. You can still select it, but we&apos;ll ask for confirmation.
         </div>
       )}
     </div>

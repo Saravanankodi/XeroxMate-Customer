@@ -94,18 +94,25 @@ function formatAddress(data: ShopDocumentData) {
   };
 }
 
-function isShopActive(data: ShopDocumentData) {
+function isVerificationApproved(data: ShopDocumentData) {
+  const verificationStatus = pickFirstString(data.verificationStatus).toLowerCase();
+  if (verificationStatus) return verificationStatus === "approved";
+
+  // Legacy schema fallback.
+  if (typeof data.isActive === "boolean") return data.isActive;
+  if (typeof data.isActive === "string") return asBoolean(data.isActive);
+  return false;
+}
+
+function isShopOpen(data: ShopDocumentData) {
   if (typeof data.isActive === "boolean") return data.isActive;
   if (typeof data.isActive === "string") return asBoolean(data.isActive);
 
   const profileStatus = pickFirstString(data.profilStatus, data.profileStatus).toLowerCase();
   const verificationStatus = pickFirstString(data.verificationStatus).toLowerCase();
-
   if (profileStatus || verificationStatus) {
     return profileStatus === "completed" && verificationStatus === "approved";
   }
-
-  // Fallback for older schema.
   return false;
 }
 
@@ -207,7 +214,7 @@ function toShop(
   if (supportsDelivery) modes.push("delivery");
   if (modes.length === 0) modes.push("pickup");
 
-  const isActive = isShopActive(data);
+  const isOpen = isShopOpen(data);
   const name = pickFirstString(shopInfo.name, data.name, "Print Shop");
 
   const aggregate = ratings.get(id);
@@ -221,14 +228,15 @@ function toShop(
       ? aggregate.sum / aggregate.count
       : asNumber(data.rating, 0);
 
+  const isApproved = isVerificationApproved(data);
   return {
     id,
     name,
     address,
     locality,
     contactPhone: pickFirstString(shopInfo.phone, shopInfo.landline, data.contactPhone),
-    isActive,
-    open: isActive,
+    isActive: isApproved,
+    open: isOpen,
     distance: pickFirstString(data.distance, "Nearby"),
     rating,
     reviews: reviewCount,
@@ -262,17 +270,20 @@ export async function listActiveShops(): Promise<PrintShopApi[]> {
     loadShopRatings(),
   ]);
 
-  const activeDocs = snapshot.docs.filter((doc) =>
-    isShopActive((doc.data() ?? {}) as ShopDocumentData)
+  const approvedDocs = snapshot.docs.filter((doc) =>
+    isVerificationApproved((doc.data() ?? {}) as ShopDocumentData)
   );
 
   const shops = await Promise.all(
-    activeDocs.map(async (doc) =>
+    approvedDocs.map(async (doc) =>
       loadShop(doc.id, (doc.data() ?? {}) as ShopDocumentData, ratings)
     )
   );
 
-  return shops.sort((a, b) => a.name.localeCompare(b.name));
+  return shops.sort((a, b) => {
+    if (a.open !== b.open) return a.open ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 export async function getShopById(shopId: string): Promise<PrintShopApi | null> {

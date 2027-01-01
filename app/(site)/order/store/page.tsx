@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { MapPin, Store, Info, X, ReceiptText, AlertCircle, Loader2 } from "lucide-react";
+import { MapPin, Store, Info, X, ReceiptText, AlertCircle, Loader2, Clock3 } from "lucide-react";
 
 import OrderStepper from "@/components/layout/OrderStepper";
 import StoreSearch from "@/components/order/StoreSearch";
@@ -77,6 +77,7 @@ export default function StoreSelectionPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [pricingNotice, setPricingNotice] = useState<string | null>(null);
+  const [confirmClosedShop, setConfirmClosedShop] = useState<PrintShopApi | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -147,6 +148,7 @@ export default function StoreSelectionPage() {
     if (shops.length === 0) return null;
     return (
       shops.find((shop) => shop.id === (manualShopId ?? draft.shopId)) ??
+      shops.find((shop) => shop.open) ??
       shops[0]
     );
   }, [shops, manualShopId, draft.shopId]);
@@ -278,7 +280,17 @@ export default function StoreSelectionPage() {
   }
 
   function handleShopSelect(shop: PrintShopApi) {
+    if (!shop.open) {
+      setConfirmClosedShop(shop);
+      return;
+    }
     setManualShopId(shop.id);
+  }
+
+  function confirmSelectClosedShop() {
+    if (!confirmClosedShop) return;
+    setManualShopId(confirmClosedShop.id);
+    setConfirmClosedShop(null);
   }
 
   function handleFulfillmentConfirm(details: {
@@ -405,10 +417,10 @@ export default function StoreSelectionPage() {
                 <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center">
                   <Store size={26} className="mx-auto text-slate-400" />
                   <h2 className="mt-3 text-sm font-semibold">
-                    No active print shops available
+                    No approved print shops available
                   </h2>
                   <p className="mt-1 text-xs text-slate-500">
-                    Shops will appear here once they are active in Firestore.
+                    Shops will appear here once their verification is approved.
                   </p>
                 </div>
               )}
@@ -436,8 +448,8 @@ export default function StoreSelectionPage() {
             <div className="hidden mt-4 sm:flex items-start gap-2 rounded-lg border border-sky-100 bg-sky-50 p-3">
               <Info size={14} className="mt-0.5 shrink-0 text-sky-700" />
               <p className="text-xs leading-4 text-slate-600">
-                Shop listings and pricing are loaded from Firestore. Only active
-                shops are shown for ordering.
+                Shop listings and pricing are loaded from Firestore. Approved shops
+                are shown; closed shops can be selected but need confirmation.
               </p>
             </div>
           </section>
@@ -459,7 +471,7 @@ export default function StoreSelectionPage() {
                 <p className="mt-2 text-sm text-slate-500">
                   {loading
                     ? "Loading shop details..."
-                    : "Select an active print shop to continue."}
+                    : "Select a print shop to continue."}
                 </p>
               </aside>
             )}
@@ -533,6 +545,50 @@ export default function StoreSelectionPage() {
           onClose={() => setModalOpen(false)}
           onConfirm={handleFulfillmentConfirm}
         />
+      )}
+
+      {confirmClosedShop && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center px-4">
+          <div
+            className="absolute inset-0 bg-black/40"
+            onClick={() => setConfirmClosedShop(null)}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Closed shop confirmation"
+            className="relative w-full max-w-md rounded-2xl bg-white p-5 shadow-xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 rounded-full bg-rose-100 p-2 text-rose-600">
+                <Clock3 size={18} />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Shop is currently closed</h3>
+                <p className="mt-1 text-sm text-slate-600">
+                  <span className="font-medium text-slate-800">{confirmClosedShop.name}</span> is closed right now.
+                  You can still select it, but your order may be accepted later.
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmClosedShop(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Choose another
+              </button>
+              <button
+                type="button"
+                onClick={confirmSelectClosedShop}
+                className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+              >
+                Select anyway
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
